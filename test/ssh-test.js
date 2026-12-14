@@ -9,6 +9,7 @@ const assert = require('assert');
 const { Server, utils } = require('ssh2');
 const ssh = require('../src/ssh');
 const sftp = require('../src/sftp');
+const deploy = require('../src/deploy');
 
 const tmp = path.join(__dirname, 'tmp');
 const PORT = 22622;
@@ -274,7 +275,74 @@ async function shellRun(paneId, sessionId, command, expect) {
     await new Promise((r) => setTimeout(r, 800));
     assert.deepStrictEqual(autoLines, ['sudo su -', 'old-pw']);
 
-    console.log('10. 닫기');
+    console.log('10. 배포 작업: 파일 올리기, 서버마다 단계 입력, 묻지 않는 비밀값 건너뛰기, Enter 직접');
+    fs.writeFileSync(path.join(local, 'app.jar'), 'jar-v2');
+    fs.writeFileSync(path.join(remote, 'app.jar'), 'jar-v1');
+    const put = await sftp.put('p2', path.join(local, 'app.jar'), remote, notify);
+    assert.strictEqual(put, path.posix.join(remote, 'app.jar'));
+    assert.strictEqual(fs.readFileSync(path.join(remote, 'app.jar'), 'utf8'), 'jar-v2');
+    await assert.rejects(sftp.put('p2', local, remote, notify), /파일만/);
+    assert.throws(() => deploy.plan([], [], '/x/a\rb.jar'), /제어 문자/);
+    assert.strictEqual(deploy.plan([{ wait: '', send: 'cp {file} {name}', masked: false }], [], "/x/it's $& a.jar")[0].send,
+      "cp '/x/it'\\''s $& a.jar' 'it'\\''s $& a.jar'");
+
+    auto('plain', []);
+    const deploySteps = deploy.plan([
+      { wait: '', send: 'sudo scp {file} {host}:/app/', masked: false },
+      { wait: '[sudo]', send: 'sudo-pw', masked: true },
+      { wait: '', send: 'sudo ssh {host}', masked: false },
+      { wait: '', send: 'sh /app/deploy.sh', masked: false, hold: true },
+      { wait: '', send: 'exit', masked: false },
+    ], ['was01', 'was02'], '/tmp/app.jar');
+    autoScript = {
+      banner: 'Last login: today\r\n$ ',
+      reply: (line) => {
+        // 두 번째 서버에서는 sudo 가 비밀번호를 다시 묻지 않는다. 복사 중에는 진행률 줄이 이어진다.
+        if (line === 'sudo scp /tmp/app.jar was01:/app/') return '\r\n[sudo] password for u: ';
+        if (line === 'sudo-pw' || line === 'sudo scp /tmp/app.jar was02:/app/') return '\r\napp.jar  40%  2MB 1.0MB/s 00:01 ETA\rapp.jar 100%  5MB 1.0MB/s 00:05\r\n$ ';
+        if (line.startsWith('sudo ssh ')) return `\r\n[app@${line.slice(9)} ~]$ `;
+        if (line === 'sh /app/deploy.sh') return '\r\nDEPLOYED\r\n[app@was ~]$ ';
+        return '\r\n$ ';
+      },
+    };
+    const dep = await autoOpen('d1', 'plain');
+    const holds = () => dep.status.filter((t) => t.includes('입력해 두었습니다')).length;
+    const depRun = ssh.runAuto('d1', deploySteps, { tag: '작업', timeout: 60000, doneText: '모든 단계를 입력했습니다' });
+    await assert.rejects(ssh.runAuto('d1', deploySteps, {}), /진행 중/);
+    assert(await waitUntil(() => holds() === 1), `first hold not reached: ${JSON.stringify(autoLines)} ${JSON.stringify(dep.status)}`);
+    await new Promise((r) => setTimeout(r, 800));
+    assert.deepStrictEqual(autoLines, ['sudo scp /tmp/app.jar was01:/app/', 'sudo-pw', 'sudo ssh was01'], 'held command must not run before Enter');
+    ssh.write('d1', '\r');
+    assert(await waitUntil(() => holds() === 2, 10000), `second hold not reached: ${JSON.stringify(autoLines)} ${JSON.stringify(dep.status)}`);
+    ssh.write('d1', '\r');
+    assert.strictEqual(await depRun, 'done');
+    await waitUntil(() => autoLines.length >= 9);
+    assert.deepStrictEqual(autoLines, ['sudo scp /tmp/app.jar was01:/app/', 'sudo-pw', 'sudo ssh was01', 'sh /app/deploy.sh', 'exit',
+      'sudo scp /tmp/app.jar was02:/app/', 'sudo ssh was02', 'sh /app/deploy.sh', 'exit']);
+    assert(dep.status.some((t) => t.includes('[작업] was02 (2/2)')) && dep.status.some((t) => t.includes('모든 단계')));
+    // 입력해 둔 명령 앞에서 Ctrl+C 를 누르면 실행하지 않고 중단한다
+    autoLines.length = 0;
+    const depStop = ssh.runAuto('d1', deploySteps.slice(2, 5), { tag: '작업' });
+    assert(await waitUntil(() => holds() === 3), 'hold not reached');
+    ssh.write('d1', '\x03');
+    assert.strictEqual(await depStop, 'stopped');
+    await new Promise((r) => setTimeout(r, 800));
+    assert.deepStrictEqual(autoLines, ['sudo ssh was01']);
+
+    // 저장하지 않은 비밀값은 물음이 나왔을 때 받아서 보내고, 취소하면 아무것도 보내지 않는다
+    autoScript = { banner: '$ ', reply: (line) => (line === 'sudo ls' ? '\r\n[sudo] password for u: ' : '\r\n$ ') };
+    const askSteps = [{ wait: '', send: 'sudo ls', masked: false }, { wait: '[sudo]', send: null, masked: true, ask: true }];
+    let askedFor = 0;
+    await autoOpen('d2', 'plain');
+    assert.strictEqual(await ssh.runAuto('d2', askSteps, { ask: async () => { askedFor++; return 'asked-pw'; } }), 'done');
+    await waitUntil(() => autoLines.length >= 2);
+    assert.deepStrictEqual([autoLines, askedFor], [['sudo ls', 'asked-pw'], 1]);
+    autoLines.length = 0;
+    assert.strictEqual(await ssh.runAuto('d2', askSteps, { ask: async () => null }), 'stopped');
+    await new Promise((r) => setTimeout(r, 600));
+    assert.deepStrictEqual(autoLines, ['sudo ls']);
+
+    console.log('11. 닫기');
     ssh.close('p1');
     assert.strictEqual(closedFlag(), false, 'user-initiated close must not fire onClose');
     await assert.rejects(sftp.list('p1', '.'), /연결되지 않은/);

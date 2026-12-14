@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sshdeck-cfg-'));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'soldeck-cfg-'));
 process.env.HOME = home;
 fs.mkdirSync(path.join(home, '.ssh/config.d'), { recursive: true });
 fs.writeFileSync(path.join(home, '.ssh/config'), `

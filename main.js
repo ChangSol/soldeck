@@ -8,6 +8,10 @@ const store = require('./src/store');
 const ssh = require('./src/ssh');
 const sftp = require('./src/sftp');
 const sshconfig = require('./src/sshconfig');
+const deploy = require('./src/deploy');
+const i18n = require('./src/i18n');
+
+const { tr } = i18n;
 
 const IMPORT_FOLDER = 'ssh-config';
 const CLIP_MAX = 10 * 1024 * 1024;
@@ -40,9 +44,9 @@ function prompt(text, secret) {
   });
 }
 
-async function confirm(message, detail, okLabel = '확인', type = 'question') {
+async function confirm(message, detail, okLabel = tr`확인`, type = 'question') {
   const { response } = await dialog.showMessageBox(win, {
-    type, message, detail, buttons: [okLabel, '취소'], defaultId: 1, cancelId: 1,
+    type, message, detail, buttons: [okLabel, tr`취소`], defaultId: 1, cancelId: 1,
   });
   return response === 0;
 }
@@ -66,17 +70,17 @@ async function askHostKey(s, id, fp) {
   if (!known) {
     const { response } = await dialog.showMessageBox(win, {
       type: 'question',
-      message: `처음 접속하는 서버입니다: ${s.host}:${s.port}`,
-      detail: `호스트 키 지문\n${fp}\n\n지문이 맞으면 접속을 누르세요. 다음부터는 묻지 않습니다.`,
-      buttons: ['접속', '취소'], defaultId: 0, cancelId: 1,
+      message: tr`처음 접속하는 서버입니다: ${s.host}:${s.port}`,
+      detail: tr`호스트 키 지문\n${fp}\n\n지문이 맞으면 접속을 누르세요. 다음부터는 묻지 않습니다.`,
+      buttons: [tr`접속`, tr`취소`], defaultId: 0, cancelId: 1,
     });
     if (response !== 0) return false;
   } else {
     const { response } = await dialog.showMessageBox(win, {
       type: 'warning',
-      message: `서버의 호스트 키가 바뀌었습니다: ${s.host}:${s.port}`,
-      detail: `저장된 지문\n${known}\n\n지금 받은 지문\n${fp}\n\n서버를 재설치한 게 아니라면 중간자 공격일 수 있습니다.`,
-      buttons: ['접속 취소', '새 키를 신뢰하고 접속'], defaultId: 0, cancelId: 0,
+      message: tr`서버의 호스트 키가 바뀌었습니다: ${s.host}:${s.port}`,
+      detail: tr`저장된 지문\n${known}\n\n지금 받은 지문\n${fp}\n\n서버를 재설치한 게 아니라면 중간자 공격일 수 있습니다.`,
+      buttons: [tr`접속 취소`, tr`새 키를 신뢰하고 접속`], defaultId: 0, cancelId: 0,
     });
     if (response !== 1) return false;
   }
@@ -113,7 +117,7 @@ function importSshConfig() {
 
 function registerIpc() {
   const handle = (channel, fn) => ipcMain.handle(channel, (e, ...args) => {
-    if (!trusted(e)) throw new Error('허용되지 않은 요청입니다');
+    if (!trusted(e)) throw new Error(tr`허용되지 않은 요청입니다`);
     return fn(...args);
   });
   const on = (channel, fn) => ipcMain.on(channel, (e, ...args) => {
@@ -126,24 +130,30 @@ function registerIpc() {
   handle('store:duplicateSession', (id) => { store.duplicateSession(id); return store.publicState(); });
   handle('store:deleteSession', async (id) => {
     const s = store.getSession(id);
-    if (s && await confirm(`세션 "${s.name}"을(를) 삭제할까요?`, '저장된 비밀번호도 함께 지워집니다.', '삭제', 'warning')) store.deleteSession(id);
+    if (s && await confirm(tr`세션 "${s.name}"을(를) 삭제할까요?`, tr`저장된 비밀번호도 함께 지워집니다.`, tr`삭제`, 'warning')) store.deleteSession(id);
     return store.publicState();
   });
   handle('store:addFolder', (p) => { store.addFolder(p); return store.publicState(); });
   handle('store:deleteFolder', async (p) => {
-    if (await confirm(`폴더 "${p}"을(를) 삭제할까요?`, '안에 있는 세션은 삭제되지 않고 상위 폴더로 옮겨집니다.', '삭제', 'warning')) store.deleteFolder(p);
+    if (await confirm(tr`폴더 "${p}"을(를) 삭제할까요?`, tr`안에 있는 세션은 삭제되지 않고 상위 폴더로 옮겨집니다.`, tr`삭제`, 'warning')) store.deleteFolder(p);
     return store.publicState();
   });
   handle('store:saveSnippet', (input) => { store.saveSnippet(input); return store.publicState(); });
   handle('store:deleteSnippet', async (id) => {
     const sn = store.getSnippet(id);
-    if (sn && await confirm(`명령 "${sn.name}"을(를) 삭제할까요?`, sn.command, '삭제', 'warning')) store.deleteSnippet(id);
+    if (sn && await confirm(tr`명령 "${sn.name}"을(를) 삭제할까요?`, sn.command, tr`삭제`, 'warning')) store.deleteSnippet(id);
+    return store.publicState();
+  });
+  handle('store:saveDeploy', (input) => { store.saveDeploy(input); return store.publicState(); });
+  handle('store:deleteDeploy', async (id) => {
+    const dp = store.getDeploy(id);
+    if (dp && await confirm(tr`작업 "${dp.name}"을(를) 삭제할까요?`, tr`저장된 비밀값도 함께 지워집니다.`, tr`삭제`, 'warning')) store.deleteDeploy(id);
     return store.publicState();
   });
   handle('store:importSshConfig', () => ({ result: importSshConfig(), state: store.publicState() }));
   handle('store:pickKey', async () => {
     const r = await dialog.showOpenDialog(win, {
-      title: '개인 키 파일 선택', defaultPath: path.join(app.getPath('home'), '.ssh'),
+      title: tr`개인 키 파일 선택`, defaultPath: path.join(app.getPath('home'), '.ssh'),
       properties: ['openFile', 'showHiddenFiles'],
     });
     return r.canceled ? null : r.filePaths[0];
@@ -165,14 +175,14 @@ function registerIpc() {
   handle('sftp:mkdir', (paneId, p) => sftp.mkdir(paneId, p));
   handle('sftp:rename', (paneId, from, to) => sftp.rename(paneId, from, to));
   handle('sftp:remove', async (paneId, paths) => {
-    const what = paths.length === 1 ? `"${path.posix.basename(paths[0])}"` : `${paths.length}개 항목`;
-    if (!await confirm(`서버에서 ${what}을(를) 삭제할까요?`, '폴더는 안의 내용까지 모두 삭제되며 되돌릴 수 없습니다.', '삭제', 'warning')) return false;
+    const what = paths.length === 1 ? `"${path.posix.basename(paths[0])}"` : tr`${paths.length}개 항목`;
+    if (!await confirm(tr`서버에서 ${what}을(를) 삭제할까요?`, tr`폴더는 안의 내용까지 모두 삭제되며 되돌릴 수 없습니다.`, tr`삭제`, 'warning')) return false;
     await sftp.remove(paneId, paths);
     return true;
   });
   handle('sftp:download', async (paneId, remotePaths) => {
     const r = await dialog.showOpenDialog(win, {
-      title: '저장할 폴더 선택', defaultPath: app.getPath('downloads'),
+      title: tr`저장할 폴더 선택`, defaultPath: app.getPath('downloads'),
       properties: ['openDirectory', 'createDirectory'],
     });
     if (r.canceled) return false;
@@ -182,8 +192,8 @@ function registerIpc() {
   const startUpload = (paneId, localPaths, remoteDir) => {
     sftp.upload(paneId, localPaths, remoteDir, progress(paneId), async (name) => {
       const { response } = await dialog.showMessageBox(win, {
-        type: 'question', message: `서버에 "${name}"이(가) 이미 있습니다.`,
-        buttons: ['덮어쓰기', '건너뛰기', '취소'], defaultId: 1, cancelId: 2,
+        type: 'question', message: tr`서버에 "${name}"이(가) 이미 있습니다.`,
+        buttons: [tr`덮어쓰기`, tr`건너뛰기`, tr`취소`], defaultId: 1, cancelId: 2,
       });
       return ['overwrite', 'skip', 'cancel'][response];
     });
@@ -195,10 +205,42 @@ function registerIpc() {
   });
   handle('sftp:pickUpload', async (paneId, remoteDir) => {
     const r = await dialog.showOpenDialog(win, {
-      title: '업로드할 파일 선택', properties: ['openFile', 'openDirectory', 'multiSelections'],
+      title: tr`업로드할 파일 선택`, properties: ['openFile', 'openDirectory', 'multiSelections'],
     });
     if (r.canceled) return false;
     startUpload(paneId, r.filePaths, remoteDir);
+    return true;
+  });
+
+  // 작업: 로컬 파일을 접속한 서버에 올린 뒤, 저장된 단계를 그 창의 터미널에 차례로 입력한다.
+  // 비밀값은 여기서만 복호화해 서버로 보내고 화면 쪽에는 주지 않는다. 시작 전에 입력할 내용을 보여 주고 확인받는다.
+  handle('deploy:run', async (paneId, id) => {
+    const dp = store.getDeploy(id);
+    if (!dp) throw new Error(tr`작업을 찾을 수 없습니다`);
+    ssh.checkAuto(paneId);
+    const r = await dialog.showOpenDialog(win, {
+      title: tr`올릴 파일 선택: ${dp.name}`, defaultPath: dp.lastFile || undefined, properties: ['openFile'],
+    });
+    if (r.canceled) return false;
+    const file = r.filePaths[0];
+    const steps = store.getDeploySteps(dp);
+    if (steps.some((st) => st.send == null && !st.ask)) throw new Error(tr`저장된 비밀값을 읽을 수 없습니다. 작업을 편집해 다시 입력하세요`);
+    deploy.plan(steps, dp.hosts, path.basename(file)); // 올리기 전에 파일 이름부터 검사한다
+    if (!await confirm(tr`"${path.basename(file)}" 을(를) 올리고 작업 "${dp.name}"을(를) 실행할까요?`, deploy.summary(dp, file), tr`실행`)) return false;
+    store.setDeployFile(id, file);
+    const remote = await sftp.put(paneId, file, dp.remoteDir, progress(paneId));
+    // 저장하지 않는 비밀값은 물음이 나왔을 때 받고, 이번 실행이 끝날 때까지만 메모리에 둔다 (서버가 여러 대여도 한 번만 묻는다).
+    const answers = new Map();
+    const ask = async (step) => {
+      if (!answers.has(step.key)) {
+        const v = await prompt(tr`작업 "${dp.name}"${step.host ? ` (${step.host})` : ''}: "${step.wait}" 물음에 보낼 비밀값`, true);
+        if (!v) return null;
+        answers.set(step.key, v);
+      }
+      return answers.get(step.key);
+    };
+    ssh.runAuto(paneId, deploy.plan(steps, dp.hosts, remote), { tag: tr`작업`, timeout: deploy.TIMEOUT, doneText: tr`모든 단계를 입력했습니다`, ask })
+      .catch((e) => send('ui:error', tr`작업: ${e.message}`));
     return true;
   });
 
@@ -207,7 +249,7 @@ function registerIpc() {
     if (typeof text === 'string' && text.length > 0 && text.length <= CLIP_MAX) clipboard.writeText(text);
   });
 
-  handle('ui:confirm', (message, detail, okLabel) => confirm(String(message), String(detail || ''), String(okLabel || '확인'), 'warning'));
+  handle('ui:confirm', (message, detail, okLabel) => confirm(String(message), String(detail || ''), String(okLabel || tr`확인`), 'warning'));
   on('ui:promptReply', (id, value) => {
     const resolve = pendingPrompts.get(id);
     if (!resolve) return;
@@ -223,35 +265,49 @@ function buildMenu() {
   const sep = { type: 'separator' };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu' },
-    { label: '편집', submenu: [{ role: 'undo' }, { role: 'redo' }, sep, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, cmd('전체 선택', 'CmdOrCtrl+A', 'selectAll')] },
-    { label: '세션', submenu: [cmd('새 세션', 'CmdOrCtrl+N', 'newSession'), cmd('세션 찾기', 'CmdOrCtrl+P', 'findSession')] },
+    { label: tr`편집`, submenu: [{ role: 'undo' }, { role: 'redo' }, sep, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, cmd(tr`전체 선택`, 'CmdOrCtrl+A', 'selectAll')] },
+    { label: tr`세션`, submenu: [cmd(tr`새 세션`, 'CmdOrCtrl+N', 'newSession'), cmd(tr`세션 찾기`, 'CmdOrCtrl+P', 'findSession')] },
     {
-      label: '터미널',
+      label: tr`터미널`,
       submenu: [
-        cmd('좌우 분할', 'CmdOrCtrl+D', 'splitRow'), cmd('상하 분할', 'CmdOrCtrl+Shift+D', 'splitCol'), sep,
-        cmd('분할 창 닫기', 'CmdOrCtrl+W', 'closePane'), cmd('탭 닫기', 'CmdOrCtrl+Shift+W', 'closeTab'), sep,
-        cmd('이전 탭', 'CmdOrCtrl+Shift+[', 'prevTab'), cmd('다음 탭', 'CmdOrCtrl+Shift+]', 'nextTab'),
-        cmd('왼쪽 창으로', 'CmdOrCtrl+Alt+Left', 'paneLeft'), cmd('오른쪽 창으로', 'CmdOrCtrl+Alt+Right', 'paneRight'),
-        cmd('위쪽 창으로', 'CmdOrCtrl+Alt+Up', 'paneUp'), cmd('아래쪽 창으로', 'CmdOrCtrl+Alt+Down', 'paneDown'), sep,
-        cmd('화면 지우기', 'CmdOrCtrl+K', 'clear'), cmd('동시 입력 켜기/끄기', 'CmdOrCtrl+Shift+I', 'broadcast'),
+        cmd(tr`좌우 분할`, 'CmdOrCtrl+D', 'splitRow'), cmd(tr`상하 분할`, 'CmdOrCtrl+Shift+D', 'splitCol'), sep,
+        cmd(tr`분할 창 닫기`, 'CmdOrCtrl+W', 'closePane'), cmd(tr`탭 닫기`, 'CmdOrCtrl+Shift+W', 'closeTab'), sep,
+        cmd(tr`이전 탭`, 'CmdOrCtrl+Shift+[', 'prevTab'), cmd(tr`다음 탭`, 'CmdOrCtrl+Shift+]', 'nextTab'),
+        cmd(tr`왼쪽 창으로`, 'CmdOrCtrl+Alt+Left', 'paneLeft'), cmd(tr`오른쪽 창으로`, 'CmdOrCtrl+Alt+Right', 'paneRight'),
+        cmd(tr`위쪽 창으로`, 'CmdOrCtrl+Alt+Up', 'paneUp'), cmd(tr`아래쪽 창으로`, 'CmdOrCtrl+Alt+Down', 'paneDown'), sep,
+        cmd(tr`화면 지우기`, 'CmdOrCtrl+K', 'clear'), cmd(tr`동시 입력 켜기/끄기`, 'CmdOrCtrl+Shift+I', 'broadcast'),
       ],
     },
     {
-      label: '보기',
+      label: tr`보기`,
       submenu: [
-        cmd('SFTP 패널', 'CmdOrCtrl+B', 'sftp'), sep,
-        cmd('글자 크게', 'CmdOrCtrl+=', 'fontUp'), cmd('글자 작게', 'CmdOrCtrl+-', 'fontDown'), cmd('기본 글자 크기', 'CmdOrCtrl+0', 'fontReset'), sep,
+        cmd(tr`SFTP 패널`, 'CmdOrCtrl+B', 'sftp'), sep,
+        cmd(tr`글자 크게`, 'CmdOrCtrl+=', 'fontUp'), cmd(tr`글자 작게`, 'CmdOrCtrl+-', 'fontDown'), cmd(tr`기본 글자 크기`, 'CmdOrCtrl+0', 'fontReset'), sep,
+        // 언어 이름은 그 언어로 적는다. 한국어 화면에서도 메뉴를 찾을 수 있게 영어를 함께 적는다.
+        {
+          label: i18n.getLang() === 'ko' ? '언어 (Language)' : tr`언어`,
+          submenu: Object.entries(i18n.LANGS).map(([code, name]) => ({ label: name, type: 'radio', checked: i18n.getLang() === code, click: () => setLang(code) })),
+        },
+        sep,
         { role: 'togglefullscreen' }, { role: 'toggleDevTools' },
       ],
     },
-    { label: '윈도우', submenu: [{ role: 'minimize' }, { role: 'zoom' }] },
+    { label: tr`윈도우`, submenu: [{ role: 'minimize' }, { role: 'zoom' }] },
   ]));
+}
+
+// 언어를 바꾸면 저장하고, 메뉴를 다시 만들고, 화면에 알린다.
+function setLang(code) {
+  store.setLang(code);
+  i18n.setLang(store.getLang());
+  buildMenu();
+  send('ui:lang', i18n.getLang());
 }
 
 function createWindow() {
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 560,
-    title: 'SSHDeck', backgroundColor: '#1b1c1f',
+    title: 'SolDeck', backgroundColor: '#1b1c1f',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
@@ -264,8 +320,8 @@ function createWindow() {
     const n = ssh.count();
     if (n === 0) return;
     const answer = dialog.showMessageBoxSync(win, {
-      type: 'warning', message: `연결된 세션이 ${n}개 있습니다. 종료할까요?`,
-      buttons: ['종료', '취소'], defaultId: 1, cancelId: 1,
+      type: 'warning', message: tr`연결된 세션이 ${n}개 있습니다. 종료할까요?`,
+      buttons: [tr`종료`, tr`취소`], defaultId: 1, cancelId: 1,
     });
     if (answer !== 0) e.preventDefault();
   });
@@ -280,7 +336,7 @@ function createWindow() {
 // 스트림 오류 하나로 앱 전체가 죽어 열린 세션을 모두 잃지 않게 한다.
 process.on('uncaughtException', (e) => {
   console.error('[uncaught]', e);
-  send('ui:error', `내부 오류: ${e.message}`);
+  send('ui:error', tr`내부 오류: ${e.message}`);
 });
 
 app.whenReady().then(() => {
@@ -290,12 +346,13 @@ app.whenReady().then(() => {
     store.load();
   } catch (e) {
     const answer = dialog.showMessageBoxSync({
-      type: 'error', message: '저장된 세션을 읽을 수 없습니다', detail: `${e.message}\n\nKeychain 접근을 거부했거나 다른 Mac에서 복사한 파일일 수 있습니다.`,
-      buttons: ['종료', '기존 파일을 백업하고 새로 시작'], defaultId: 0, cancelId: 0,
+      type: 'error', message: tr`저장된 세션을 읽을 수 없습니다`, detail: tr`${e.message}\n\nKeychain 접근을 거부했거나 다른 Mac에서 복사한 파일일 수 있습니다.`,
+      buttons: [tr`종료`, tr`기존 파일을 백업하고 새로 시작`], defaultId: 0, cancelId: 0,
     });
     if (answer !== 1) { app.exit(1); return; }
     store.resetWithBackup();
   }
+  i18n.setLang(store.getLang());
   registerIpc();
   buildMenu();
   createWindow();

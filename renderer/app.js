@@ -1,5 +1,6 @@
 'use strict';
-/* global api, Terminal, FitAddon */
+/* global api, Terminal, FitAddon, I18N */
+const { tr } = I18N;
 
 // ---------- helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -15,6 +16,56 @@ function h(tag, props = {}, ...kids) {
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
   return el;
 }
+
+// 작은 선 아이콘 (16x16, 직접 그린 경로). 외부 아이콘 묶음은 쓰지 않는다.
+const ICONS = {
+  plus: 'M8 3v10M3 8h10',
+  folder: 'M2 4.5h4l1.5 1.5H14v6.5H2z',
+  newFolder: 'M2 4.5h4l1.5 1.5H14v6.5H2zM8 8v3M6.5 9.5h3',
+  terminal: 'M2 3h12v10H2zM4.5 6l2 2-2 2M8 10.5h3',
+  splitRow: 'M2 3h12v10H2zM8 3v10',
+  splitCol: 'M2 3h12v10H2zM2 8h12',
+  broadcast: 'M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM4.8 11.2a4.5 4.5 0 0 1 0-6.4M11.2 4.8a4.5 4.5 0 0 1 0 6.4M2.7 13.3a7.5 7.5 0 0 1 0-10.6M13.3 2.7a7.5 7.5 0 0 1 0 10.6',
+  files: 'M4 2h5l3 3v9H4zM9 2v3h3',
+  upload: 'M8 11V3M4.5 6.5L8 3l3.5 3.5M3 13h10',
+  download: 'M8 3v8M4.5 7.5L8 11l3.5-3.5M3 13h10',
+  refresh: 'M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3',
+  up: 'M8 13V3M4 7l4-4 4 4',
+  list: 'M3 4h10M3 8h10M3 12h6',
+  follow: 'M8 2v3M8 11v3M2 8h3M11 8h3M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  trash: 'M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.5 8.5h6l.5-8.5',
+  edit: 'M3 13l.5-3L10.5 3l2.5 2.5L6 12.5zM9 4.5L11.5 7',
+  copy: 'M5.5 5.5h7.5v7.5H5.5zM3 10.5V3h7.5',
+  play: 'M5 3l8 5-8 5z',
+  task: 'M2 3h12v10H2zM6.5 5.5l4 2.5-4 2.5z',
+  close: 'M4 4l8 8M12 4l-8 8',
+  bolt: 'M9 2L4 9h4l-1 5 5-7H8z',
+  search: 'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.5 10.5L14 14',
+  select: 'M3 3h2M7 3h2M11 3h2M3 13h2M7 13h2M11 13h2M3 6.5v3M13 6.5v3',
+  clear: 'M3 13h10M5 10l5-7 3 2-5 7H5z',
+  prev: 'M10 3L5 8l5 5',
+  next: 'M6 3l5 5-5 5',
+};
+function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'ic');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', ICONS[name] || '');
+  svg.append(p);
+  return svg;
+}
+// index.html 의 버튼 앞에 아이콘을 붙인다. 글자는 .lbl 안에 둬서 나중에 글자만 바꿀 수 있게 한다.
+function decorate(id, name) {
+  const b = $(`#${id}`);
+  const lbl = h('span', { class: 'lbl' }, b.textContent);
+  b.replaceChildren(icon(name), lbl);
+}
+
+// 언어를 바꿨을 때 다시 그릴 것들
+const relabel = [];
 
 const errMsg = (e) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
 
@@ -42,7 +93,7 @@ const setPref = (key, value) => {
 
 // ---------- state ----------
 const S = {
-  sessions: [], folders: [], snippets: [], tabs: [], activeTab: null, panes: new Map(),
+  sessions: [], folders: [], snippets: [], deploys: [], tabs: [], activeTab: null, panes: new Map(),
   collapsed: new Set(), filter: '', sftpOpen: false, follow: pref('follow', true) !== false,
   fontSize: 13,
 };
@@ -66,22 +117,59 @@ function applyState(state) {
   S.sessions = state.sessions;
   S.folders = state.folders;
   S.snippets = state.snippets || [];
+  S.deploys = state.deploys || [];
+  if (state.lang && state.lang !== I18N.getLang()) return setLang(state.lang);
   renderTree();
   renderSnippets();
+  renderDeploys();
 }
 
 // ---------- context menu ----------
+// 열려 있는 메뉴: { items: [{ it, el }], cur }. 메뉴가 떠 있는 동안에는 키보드로도 고를 수 있다.
+let openMenu = null;
 function closeMenu() {
+  openMenu = null;
   document.querySelectorAll('.ctx').forEach((m) => m.remove());
 }
+const HOT_LABEL = { Enter: '↵', Backspace: '⌫' };
+const hotMatch = (hot, e) => (hot === 'Enter' ? e.key === 'Enter' : hot === 'Backspace' ? e.key === 'Backspace' || e.key === 'Delete'
+  : e.code === `${/\d/.test(hot) ? 'Digit' : 'Key'}${hot}`);
+// 메뉴가 떠 있을 때의 키: 위/아래로 옮기고 Enter 로 실행, Esc 로 닫기, 항목 옆에 적힌 글자 키로 바로 실행.
+// 한글 입력 상태에서도 되도록 글자는 자판 위치(code)로 본다. Cmd 조합은 메뉴를 닫고 평소 단축키로 넘긴다.
+window.addEventListener('keydown', (e) => {
+  if (!openMenu) return;
+  if (e.metaKey || e.ctrlKey) { closeMenu(); return; }
+  e.preventDefault();
+  e.stopPropagation();
+  const { items } = openMenu;
+  const pick = (entry) => { closeMenu(); entry.it.run(); focusActive(); };
+  if (e.key === 'Escape') { closeMenu(); focusActive(); return; }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const n = items.length;
+    openMenu.cur = openMenu.cur < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (openMenu.cur + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+    items.forEach((x, i) => x.el.classList.toggle('cur', i === openMenu.cur));
+    return;
+  }
+  if (e.key === 'Enter' && openMenu.cur >= 0) return pick(items[openMenu.cur]);
+  const hit = items.find((x) => x.it.hot && hotMatch(x.it.hot, e));
+  if (hit) pick(hit);
+}, true);
 function menu(e, items) {
   e.preventDefault();
   e.stopPropagation();
   closeMenu();
-  const m = h('div', { class: 'ctx' }, items.filter(Boolean).map((it) => (it === '-'
-    ? h('div', { class: 'sep' })
-    : h('div', { class: `item${it.danger ? ' danger' : ''}`, onclick: () => { closeMenu(); it.run(); } }, it.label))));
+  // it: { label, run, icon (선택), danger, key (선택: 같은 동작의 전역 단축키 표시), hot (선택: 메뉴가 떠 있을 때만 듣는 키) }
+  const entries = [];
+  const m = h('div', { class: 'ctx' }, items.filter(Boolean).map((it) => {
+    if (it === '-') return h('div', { class: 'sep' });
+    const hint = it.key || (it.hot && (HOT_LABEL[it.hot] || it.hot));
+    const el = h('div', { class: `item${it.danger ? ' danger' : ''}`, onclick: () => { closeMenu(); it.run(); } },
+      it.icon ? icon(it.icon) : h('span', { class: 'ic' }), h('span', { class: 'ml' }, it.label), hint && h('span', { class: 'mk' }, hint));
+    entries.push({ it, el });
+    return el;
+  }));
   document.body.append(m);
+  openMenu = { items: entries, cur: -1 };
   const r = m.getBoundingClientRect();
   m.style.left = `${Math.max(4, Math.min(e.clientX, innerWidth - r.width - 4))}px`;
   m.style.top = `${Math.max(4, Math.min(e.clientY, innerHeight - r.height - 4))}px`;
@@ -141,7 +229,7 @@ function renderTree() {
     for (const s of here) {
       out.push(h('div', {
         class: `node session${live.has(s.id) ? ' live' : ''}`, style: pad(depth), 'data-id': s.id,
-        title: `${s.user}@${s.host}:${s.port}${s.jumpId ? `  (점프: ${sessionById(s.jumpId)?.name || '?'})` : ''}${s.steps?.length ? `  (자동 입력 ${s.steps.length}단계)` : ''}`,
+        title: `${s.user}@${s.host}:${s.port}${s.jumpId ? tr`  (점프: ${sessionById(s.jumpId)?.name || '?'})` : ''}${s.steps?.length ? tr`  (자동 입력 ${s.steps.length}단계)` : ''}`,
         ondblclick: () => openTab([s.id]),
         oncontextmenu: (e) => sessionMenu(e, s),
       }, h('span', { class: 'dot' }), h('span', { class: 'label' }, s.name), s.name !== s.host && h('span', { class: 'sub' }, s.host)));
@@ -151,35 +239,35 @@ function renderTree() {
 
   const nodes = build('', 0);
   $('#tree').replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'tree-empty' },
-    q ? '검색 결과가 없습니다.' : '세션이 없습니다. 위의 "+ 세션"으로 추가하거나 아래에서 ~/.ssh/config 를 가져오세요.')]));
+    q ? tr`검색 결과가 없습니다.` : tr`세션이 없습니다. 위의 "+ 세션"으로 추가하거나 아래에서 ~/.ssh/config 를 가져오세요.`)]));
 }
 
 function sessionMenu(e, s) {
   menu(e, [
-    { label: '새 탭에서 열기', run: () => openTab([s.id]) },
-    { label: '오른쪽에 분할로 열기', run: () => splitPane('row', s.id) },
-    { label: '아래에 분할로 열기', run: () => splitPane('col', s.id) },
+    { label: tr`새 탭에서 열기`, icon: 'terminal', hot: 'Enter', run: () => openTab([s.id]) },
+    { label: tr`오른쪽에 분할로 열기`, icon: 'splitRow', hot: 'R', run: () => splitPane('row', s.id) },
+    { label: tr`아래에 분할로 열기`, icon: 'splitCol', hot: 'B', run: () => splitPane('col', s.id) },
     '-',
-    { label: '편집', run: () => editSession(s) },
-    { label: '복제', run: () => api.store.duplicateSession(s.id).then(applyState, fail) },
-    { label: '삭제', danger: true, run: () => api.store.deleteSession(s.id).then(applyState, fail) },
+    { label: tr`편집`, icon: 'edit', hot: 'E', run: () => editSession(s) },
+    { label: tr`복제`, icon: 'copy', hot: 'C', run: () => api.store.duplicateSession(s.id).then(applyState, fail) },
+    { label: tr`삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteSession(s.id).then(applyState, fail) },
   ]);
 }
 
 function folderMenu(e, f) {
   const inside = sessionsIn(f);
   menu(e, [
-    inside.length > 0 && { label: `전체를 한 탭에 분할로 열기 (${inside.length}개)`, run: () => openTab(inside.map((s) => s.id)) },
+    inside.length > 0 && { label: tr`전체를 한 탭에 분할로 열기 (${inside.length}개)`, icon: 'terminal', hot: 'Enter', run: () => openTab(inside.map((s) => s.id)) },
     inside.length > 0 && '-',
-    { label: '여기에 새 세션', run: () => editSession(null, { folder: f }) },
-    { label: '하위 폴더 만들기', run: () => newFolder(f) },
+    { label: tr`여기에 새 세션`, icon: 'plus', hot: 'N', run: () => editSession(null, { folder: f }) },
+    { label: tr`하위 폴더 만들기`, icon: 'newFolder', hot: 'F', run: () => newFolder(f) },
     '-',
-    { label: '폴더 삭제', danger: true, run: () => api.store.deleteFolder(f).then(applyState, fail) },
+    { label: tr`폴더 삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteFolder(f).then(applyState, fail) },
   ]);
 }
 
 async function newFolder(parent = '') {
-  const name = await askText({ title: parent ? `"${parent}" 아래 새 폴더 이름` : '새 폴더 이름' });
+  const name = await askText({ title: parent ? tr`"${parent}" 아래 새 폴더 이름` : tr`새 폴더 이름` });
   if (!name?.trim()) return;
   api.store.addFolder(parent ? `${parent}/${name}` : name).then(applyState, fail);
 }
@@ -190,13 +278,13 @@ function renderSnippets() {
     class: 'node snippet', title: sn.command,
     onclick: () => runSnippet(sn),
     oncontextmenu: (e) => menu(e, [
-      { label: '터미널에 넣기', run: () => runSnippet(sn) },
+      { label: tr`터미널에 넣기`, icon: 'bolt', hot: 'Enter', run: () => runSnippet(sn) },
       '-',
-      { label: '편집', run: () => editSnippet(sn) },
-      { label: '삭제', danger: true, run: () => api.store.deleteSnippet(sn.id).then(applyState, fail) },
+      { label: tr`편집`, icon: 'edit', hot: 'E', run: () => editSnippet(sn) },
+      { label: tr`삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteSnippet(sn.id).then(applyState, fail) },
     ]),
   }, h('span', { class: 'label' }, sn.name)));
-  $('#snippets').replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'snip-empty' }, '"+ 명령"으로 자주 쓰는 명령을 저장하세요.')]));
+  $('#snippets').replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'snip-empty' }, tr`"+ 명령"으로 자주 쓰는 명령을 저장하세요.`)]));
 }
 
 const shellQuote = (p) => (/^[\w./@:+-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
@@ -207,22 +295,22 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 // 현재 터미널에 명령을 넣는다. 실행(Enter)은 사용자가 직접 한다.
 function runSnippet(sn) {
   const pane = activePane();
-  if (pane?.state !== 'ready') return toast('연결된 터미널이 없습니다', true);
+  if (pane?.state !== 'ready') return toast(tr`연결된 터미널이 없습니다`, true);
   const here = S.sftpOpen && F.paneId === pane.id;
   let cmd = sn.command;
   if (cmd.includes('{file}')) {
     const names = here ? [...F.sel] : [];
-    if (!names.length) return toast('SFTP 패널에서 파일을 먼저 선택하세요 ({file} 자리에 들어갑니다)', true);
-    if (names.some((n) => CONTROL_CHARS.test(n))) return toast('고른 파일 이름에 제어 문자가 들어 있어 명령에 넣지 않았습니다', true);
+    if (!names.length) return toast(tr`SFTP 패널에서 파일을 먼저 선택하세요 ({file} 자리에 들어갑니다)`, true);
+    if (names.some((n) => CONTROL_CHARS.test(n))) return toast(tr`고른 파일 이름에 제어 문자가 들어 있어 명령에 넣지 않았습니다`, true);
     cmd = cmd.replaceAll('{file}', names.map((n) => shellQuote(joinRemote(F.path, n))).join(' '));
   }
   if (cmd.includes('{dir}')) {
     const dir = (here && F.path) || pane.termCwd;
-    if (!dir) return toast('SFTP 패널을 열어 폴더를 정하세요 ({dir} 자리에 들어갑니다)', true);
-    if (CONTROL_CHARS.test(dir)) return toast('폴더 경로에 제어 문자가 들어 있어 명령에 넣지 않았습니다', true);
+    if (!dir) return toast(tr`SFTP 패널을 열어 폴더를 정하세요 ({dir} 자리에 들어갑니다)`, true);
+    if (CONTROL_CHARS.test(dir)) return toast(tr`폴더 경로에 제어 문자가 들어 있어 명령에 넣지 않았습니다`, true);
     cmd = cmd.replaceAll('{dir}', shellQuote(dir));
   }
-  if (CONTROL_CHARS.test(cmd)) return toast('명령에 제어 문자가 들어 있어 넣지 않았습니다', true);
+  if (CONTROL_CHARS.test(cmd)) return toast(tr`명령에 제어 문자가 들어 있어 넣지 않았습니다`, true);
   pane.term.paste(cmd);
   focusActive();
 }
@@ -231,7 +319,7 @@ let editingSnippet = null;
 function editSnippet(sn) {
   editingSnippet = sn?.id || null;
   const form = $('#snippetForm');
-  $('#snippetDlgTitle').textContent = sn ? `명령 편집: ${sn.name}` : '새 명령';
+  $('#snippetDlgTitle').textContent = sn ? tr`명령 편집: ${sn.name}` : tr`새 명령`;
   $('#snippetErr').textContent = '';
   form.reset();
   form.elements.name.value = sn?.name || '';
@@ -253,6 +341,95 @@ $('#snippetForm').addEventListener('submit', async (e) => {
   }
 });
 
+// ---------- 작업 (파일 올리고 명령 실행) ----------
+function renderDeploys() {
+  const nodes = S.deploys.map((dp) => h('div', {
+    class: 'node snippet', title: `${dp.hosts.length ? tr`대상: ${dp.hosts.join(', ')}\n` : ''}${dp.steps.map((st) => (st.masked ? tr`(비밀값)` : st.send)).join('\n')}`,
+    onclick: () => runDeploy(dp),
+    oncontextmenu: (e) => menu(e, [
+      { label: tr`현재 터미널에서 실행`, icon: 'task', hot: 'Enter', run: () => runDeploy(dp) },
+      '-',
+      { label: tr`편집`, icon: 'edit', hot: 'E', run: () => editDeploy(dp) },
+      { label: tr`삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteDeploy(dp.id).then(applyState, fail) },
+    ]),
+  }, h('span', { class: 'label' }, dp.name), dp.hosts.length > 0 && h('span', { class: 'sub' }, dp.hosts.length === 1 ? dp.hosts[0] : tr`${dp.hosts.length}대`)));
+  $('#deploys').replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'snip-empty' }, tr`"+ 작업"으로 파일 올리기부터 명령 실행까지 한 번에 할 작업을 만드세요. (예: jar 배포)`)]));
+}
+
+// 파일 선택, 확인, 업로드, 단계 입력은 모두 메인 프로세스가 한다. 비밀값은 화면으로 오지 않는다.
+function runDeploy(dp) {
+  const pane = activePane();
+  if (pane?.state !== 'ready') return toast(tr`연결된 터미널이 없습니다. 파일을 올릴 서버(베스천) 세션을 먼저 여세요`, true);
+  api.deploy.run(pane.id, dp.id).then(focusActive, fail);
+}
+
+let editingDeploy = null;
+function editDeploy(dp) {
+  editingDeploy = dp?.id || null;
+  const form = $('#deployForm');
+  $('#deployDlgTitle').textContent = dp ? tr`작업 편집: ${dp.name}` : tr`새 작업`;
+  $('#deployErr').textContent = '';
+  form.reset();
+  form.elements.name.value = dp?.name || '';
+  form.elements.remoteDir.value = dp?.remoteDir || '';
+  form.elements.hosts.value = (dp?.hosts || []).join(', ');
+  // 새 작업은 흔한 흐름을 예시로 채워 둔다 (파일 복사 -> 대상 서버 접속 -> 배포 스크립트 -> 돌아오기).
+  const steps = dp ? dp.steps : [
+    { send: 'sudo scp {file} {host}:/app/' },
+    { wait: '[sudo]', masked: true, ask: true },
+    { send: 'sudo ssh {host}' },
+    { send: 'sh /app/deploy.sh', hold: true },
+    { send: 'exit' },
+  ];
+  $('#deployStepList').replaceChildren(...steps.map((st) => stepRow(st, true)));
+  $('#deployDlg').showModal();
+  form.elements.name.focus();
+}
+$('#btnNewDeploy').onclick = () => editDeploy(null);
+$('#deployCancel').onclick = () => $('#deployDlg').close();
+$('#deployDlg').addEventListener('close', () => focusActive());
+$('#deployStepAdd').onclick = () => {
+  const row = stepRow({}, true);
+  $('#deployStepList').append(row);
+  $('.step-send', row).focus();
+};
+$('#deployForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  try {
+    applyState(await api.store.saveDeploy({ id: editingDeploy, name: f.name.value, remoteDir: f.remoteDir.value, hosts: f.hosts.value, steps: readSteps('#deployStepList') }));
+    $('#deployDlg').close();
+  } catch (err) {
+    $('#deployErr').textContent = errMsg(err);
+  }
+});
+
+// 터미널 창 머리줄의 "명령" 버튼: 사이드바를 펴지 않고도 자주 쓰는 명령과 작업을 그 터미널에서 고른다.
+function paneMenu(e) {
+  // 앞의 아홉 개는 숫자 키로 고른다.
+  const items = S.snippets.map((sn, i) => ({ label: sn.name, icon: 'bolt', hot: i < 9 ? String(i + 1) : null, run: () => runSnippet(sn) }));
+  if (items.length && S.deploys.length) items.push('-');
+  items.push(...S.deploys.map((dp) => ({ label: tr`작업: ${dp.name}`, icon: 'task', run: () => runDeploy(dp) })));
+  if (items.length) items.push('-');
+  items.push({ label: tr`새 명령...`, icon: 'plus', hot: 'N', run: () => editSnippet(null) }, { label: tr`새 작업...`, icon: 'plus', hot: 'T', run: () => editDeploy(null) });
+  menu(e, items);
+}
+
+// 사이드바의 목록은 제목을 눌러 접고 편다. 처음에는 접어 둔다 (터미널 창의 "명령" 버튼으로 쓸 수 있으므로).
+function foldable(title, body, key) {
+  const label = title.textContent;
+  let open = pref(key, false) === true;
+  const apply = () => {
+    body.hidden = !open;
+    title.textContent = `${open ? '▾' : '▸'} ${tr(label)}`;
+  };
+  relabel.push(apply);
+  title.addEventListener('click', () => { open = !open; setPref(key, open); apply(); });
+  apply();
+}
+foldable($('#snipTitle'), $('#snippets'), 'snipOpen');
+foldable($('#taskTitle'), $('#deploys'), 'taskOpen');
+
 // ---------- session dialog ----------
 let editingId = null;
 let editingSession = null;
@@ -261,15 +438,15 @@ function editSession(s, defaults = {}) {
   const form = $('#sessionForm');
   const v = s || { port: 22, auth: 'password', ...defaults };
   editingId = s?.id || null;
-  $('#sessionDlgTitle').textContent = s ? `세션 편집: ${s.name}` : '새 세션';
+  $('#sessionDlgTitle').textContent = s ? tr`세션 편집: ${s.name}` : tr`새 세션`;
   $('#sessionErr').textContent = '';
   form.reset();
   for (const k of ['name', 'folder', 'host', 'port', 'user', 'auth', 'keyPath']) form.elements[k].value = v[k] ?? '';
-  form.elements.password.placeholder = s?.hasPassword ? '저장됨 (바꿀 때만 입력)' : '';
-  form.elements.passphrase.placeholder = s?.hasPassphrase ? '저장됨 (바꿀 때만 입력)' : '';
+  form.elements.password.placeholder = s?.hasPassword ? tr`저장됨 (바꿀 때만 입력)` : '';
+  form.elements.passphrase.placeholder = s?.hasPassphrase ? tr`저장됨 (바꿀 때만 입력)` : '';
   $('#folderList').replaceChildren(...S.folders.map((f) => h('option', { value: f })));
   form.elements.jumpId.replaceChildren(
-    h('option', { value: '' }, '없음 (직접 접속)'),
+    h('option', { value: '' }, tr`없음 (직접 접속)`),
     ...S.sessions.filter((x) => x.id !== editingId).map((x) => h('option', { value: x.id }, `${x.folder ? `${x.folder}/` : ''}${x.name}  (${x.host})`)),
   );
   form.elements.jumpId.value = v.jumpId || '';
@@ -280,24 +457,46 @@ function editSession(s, defaults = {}) {
   form.elements[s ? 'name' : 'host'].focus();
 }
 // 자동 입력 단계 한 줄. 저장된 비밀값은 화면으로 오지 않으므로, 비워 두면 기존 값을 유지한다.
-function stepRow(step = {}) {
-  const wait = h('input', { class: 'step-wait', placeholder: '기다릴 문구 (선택)', spellcheck: 'false', title: '적으면 화면 마지막 줄에 이 문구가 나올 때만 보냅니다. 비우면 알아서 때를 맞춥니다.' });
+function stepRow(step = {}, withHold = false) {
+  const wait = h('input', { class: 'step-wait', placeholder: tr`기다릴 문구 (선택)`, spellcheck: 'false', title: tr`적으면 화면 마지막 줄에 이 문구가 나올 때만 보냅니다. 비우면 알아서 때를 맞춥니다.` });
   const send = h('input', { class: 'step-send', spellcheck: 'false' });
   const masked = h('input', { class: 'step-masked', type: 'checkbox' });
+  const hold = h('input', { class: 'step-hold', type: 'checkbox' });
+  const ask = h('input', { class: 'step-ask', type: 'checkbox' });
   const row = h('div', { class: 'step', 'data-id': step.id },
-    send, wait, h('label', { class: 'check', title: '비밀번호처럼 숨길 값. 암호화해 저장하고, 서버가 입력을 요청할 때만 보냅니다.' }, masked, '비밀값'),
-    h('button', { type: 'button', class: 'x', title: '단계 삭제', onclick: () => row.remove() }, '×'));
+    send, wait, h('label', { class: 'check', title: tr`비밀번호처럼 숨길 값. 암호화해 저장하고, 서버가 입력을 요청할 때만 보냅니다.` }, masked, tr`비밀값`),
+    withHold && h('label', { class: 'check', title: tr`비밀값을 저장하지 않습니다. 실행 중 서버가 물으면 그때 입력받아 보내고, 그 실행이 끝나면 잊습니다.` }, ask, tr`매번 묻기`),
+    withHold && h('label', { class: 'check', title: tr`입력만 해 두고 멈춥니다. 확인한 뒤 Enter 를 누르면 실행하고 다음 단계로 이어 갑니다.` }, hold, tr`Enter 직접`),
+    h('button', { type: 'button', class: 'x', title: tr`단계 삭제`, onclick: () => row.remove() }, '×'));
   const sync = () => {
     send.type = masked.checked ? 'password' : 'text';
-    send.placeholder = masked.checked ? (step.masked && step.hasValue ? '저장됨 (바꿀 때만 입력)' : '비밀번호') : '보낼 내용 (예: sudo su -)';
+    hold.disabled = masked.checked;
+    if (masked.checked) hold.checked = false;
+    ask.disabled = !masked.checked;
+    if (!masked.checked) ask.checked = false;
+    send.disabled = ask.checked;
+    if (ask.checked) send.value = '';
+    send.placeholder = ask.checked ? tr`저장하지 않음 (실행할 때 묻습니다)`
+      : masked.checked ? (step.masked && step.hasValue ? tr`저장됨 (바꿀 때만 입력)` : tr`비밀번호`) : tr`보낼 내용 (예: sudo su -)`;
   };
   wait.value = step.wait || '';
   send.value = step.masked ? '' : step.send || '';
   masked.checked = !!step.masked;
+  hold.checked = !!step.hold;
+  ask.checked = !!step.ask;
+  ask.addEventListener('change', sync);
   masked.addEventListener('change', sync);
   sync();
   return row;
 }
+const readSteps = (list) => [...document.querySelectorAll(`${list} .step`)].map((row) => ({
+  id: row.dataset.id,
+  wait: $('.step-wait', row).value,
+  send: $('.step-send', row).value,
+  masked: $('.step-masked', row).checked,
+  hold: !!$('.step-hold', row)?.checked,
+  ask: !!$('.step-ask', row)?.checked,
+}));
 $('#stepAdd').onclick = () => {
   const row = stepRow();
   $('#stepList').append(row);
@@ -324,12 +523,7 @@ $('#sessionForm').addEventListener('submit', async (e) => {
   input.legacy = f.legacy.checked;
   input.clearPassword = f.clearPassword.checked;
   input.clearPassphrase = f.clearPassphrase.checked;
-  input.steps = [...document.querySelectorAll('#stepList .step')].map((row) => ({
-    id: row.dataset.id,
-    wait: $('.step-wait', row).value,
-    send: $('.step-send', row).value,
-    masked: $('.step-masked', row).checked,
-  }));
+  input.steps = readSteps('#stepList');
   try {
     applyState(await api.store.saveSession(input));
     $('#sessionDlg').close();
@@ -359,13 +553,32 @@ function editKey(e) {
 function createPane(sessionId) {
   const s = sessionById(sessionId);
   const id = newId();
-  const termEl = h('div', { class: 'term' });
+  const termEl = h('div', { class: 'term', oncontextmenu: (e) => termMenu(e) });
   const stateEl = h('span', { class: 'pane-state' });
+  // 터미널 우클릭 메뉴. 같은 동작의 단축키를 옆에 보여 준다.
+  const termMenu = (e) => {
+    setActivePane(id);
+    menu(e, [
+      cmdItem(tr`전체 선택`, 'selectAll', '⌘A', 'select'),
+      cmdItem(tr`화면 지우기`, 'clear', '⌘K', 'clear'),
+      '-',
+      cmdItem(tr`좌우 분할`, 'splitRow', '⌘D', 'splitRow'),
+      cmdItem(tr`상하 분할`, 'splitCol', '⇧⌘D', 'splitCol'),
+      cmdItem(tr`동시 입력 켜기/끄기`, 'broadcast', '⇧⌘I', 'broadcast'),
+      cmdItem(tr`SFTP 패널`, 'sftp', '⌘B', 'files'),
+      '-',
+      { label: tr`자주 쓰는 명령과 작업...`, icon: 'bolt', hot: 'M', run: () => paneMenu(e) },
+      '-',
+      cmdItem(tr`분할 창 닫기`, 'closePane', '⌘W', 'close'),
+      cmdItem(tr`탭 닫기`, 'closeTab', '⇧⌘W', 'close'),
+    ]);
+  };
   const el = h('div', { class: 'pane', onmousedown: () => setActivePane(id) },
     h('div', { class: 'pane-head' },
       h('span', { class: 'pane-title' }, `${s.name}  -  ${s.user}@${s.host}`),
       stateEl,
-      h('button', { class: 'x', title: '닫기 (Cmd+W)', onmousedown: (e) => e.stopPropagation(), onclick: () => closePane(id) }, '×')),
+      h('button', { class: 'pane-cmd', title: tr`자주 쓰는 명령과 작업을 이 터미널에 넣습니다`, onmousedown: (e) => e.stopPropagation(), onclick: (e) => { setActivePane(id); paneMenu(e); } }, icon('bolt'), h('span', { class: 'lbl' }, tr`명령`)),
+      h('button', { class: 'x', title: tr`닫기 (Cmd+W)`, onmousedown: (e) => e.stopPropagation(), onclick: () => closePane(id) }, '×')),
     termEl);
   const term = new Terminal({
     fontFamily: 'Menlo, Monaco, "Apple SD Gothic Neo", monospace',
@@ -373,6 +586,7 @@ function createPane(sessionId) {
     cursorBlink: true,
     scrollback: 10000,
     macOptionIsMeta: true,
+    rightClickSelectsWord: false, // 우클릭은 메뉴를 띄운다 (낱말이 선택되어 자동 복사되지 않게)
     theme: { background: '#1b1c1f', foreground: '#d7d9de', cursor: '#d7d9de', selectionBackground: '#3b5b96' },
   });
   const fit = new FitAddon.FitAddon();
@@ -404,8 +618,8 @@ function createPane(sessionId) {
     e.preventDefault();
     e.stopPropagation();
     const lines = text.split(/\r\n|\r|\n/).filter((l) => l.length).length;
-    const ok = await api.confirm(`동시 입력이 켜져 있습니다. ${count}개 창에 ${lines}줄을 붙여넣을까요?`,
-      '줄바꿈이 들어 있어, 셸 설정에 따라 붙여넣는 즉시 모든 창에서 실행될 수 있습니다.', '붙여넣기');
+    const ok = await api.confirm(tr`동시 입력이 켜져 있습니다. ${count}개 창에 ${lines}줄을 붙여넣을까요?`,
+      tr`줄바꿈이 들어 있어, 셸 설정에 따라 붙여넣는 즉시 모든 창에서 실행될 수 있습니다.`, tr`붙여넣기`);
     if (ok && S.panes.has(pane.id)) pane.term.paste(text);
     focusActive();
   }, true);
@@ -434,10 +648,11 @@ function scheduleFit(pane) {
   });
 }
 
+const stateText = (state) => ({ connecting: tr`연결 중`, closed: tr`연결 끊김` }[state] ?? '');
 function setPaneState(pane, state) {
   pane.state = state;
   pane.stateEl.className = `pane-state ${state}`;
-  pane.stateEl.textContent = { connecting: '연결 중', closed: '연결 끊김', ready: '' }[state] ?? '';
+  pane.stateEl.textContent = stateText(state);
   renderTree();
   if (activePane() === pane) sftpSync(true);
 }
@@ -452,8 +667,8 @@ async function connect(pane) {
     api.ssh.resize(pane.id, pane.term.cols, pane.term.rows);
   } catch (e) {
     if (!S.panes.has(pane.id)) return;
-    pane.term.writeln(`\r\n\x1b[31m[연결 실패] ${errMsg(e)}\x1b[0m`);
-    pane.term.writeln('\x1b[90mEnter 키를 누르면 다시 접속합니다.\x1b[0m');
+    pane.term.writeln(tr`\r\n\x1b[31m[연결 실패] ${errMsg(e)}\x1b[0m`);
+    pane.term.writeln(tr`\x1b[90mEnter 키를 누르면 다시 접속합니다.\x1b[0m`);
     setPaneState(pane, 'closed');
   }
 }
@@ -477,7 +692,7 @@ api.on('term:status', (paneId, text) => S.panes.get(paneId)?.term.writeln(`\x1b[
 api.on('term:closed', (paneId) => {
   const pane = S.panes.get(paneId);
   if (!pane) return;
-  pane.term.writeln('\r\n\x1b[33m[연결 종료]\x1b[0m \x1b[90mEnter 키를 누르면 다시 접속합니다.\x1b[0m');
+  pane.term.writeln(tr`\r\n\x1b[33m[연결 종료]\x1b[0m \x1b[90mEnter 키를 누르면 다시 접속합니다.\x1b[0m`);
   setPaneState(pane, 'closed');
 });
 
@@ -576,15 +791,23 @@ function renderTabs() {
   $('#tabs').replaceChildren(...S.tabs.map((t) => {
     const panes = tabPanes(t);
     const first = panes[0]?.name || '';
-    return h('div', { class: `tab${t.id === S.activeTab ? ' active' : ''}`, onmousedown: () => activateTab(t.id), title: panes.map((p) => p.name).join(', ') },
+    return h('div', {
+      class: `tab${t.id === S.activeTab ? ' active' : ''}`, onmousedown: () => activateTab(t.id), title: panes.map((p) => p.name).join(', '),
+      oncontextmenu: (e) => { activateTab(t.id); menu(e, [
+        cmdItem(tr`탭 닫기`, 'closeTab', '⇧⌘W', 'close'),
+        '-',
+        cmdItem(tr`이전 탭`, 'prevTab', '⇧⌘[', 'prev'),
+        cmdItem(tr`다음 탭`, 'nextTab', '⇧⌘]', 'next'),
+      ]); },
+    },
       h('span', { class: 't' }, first),
       panes.length > 1 && h('span', { class: 'n' }, String(panes.length)),
-      h('button', { class: 'x', title: '탭 닫기', onmousedown: (e) => e.stopPropagation(), onclick: () => closeTab(t.id) }, '×'));
+      h('button', { class: 'x', title: tr`탭 닫기`, onmousedown: (e) => e.stopPropagation(), onclick: () => closeTab(t.id) }, '×'));
   }));
   const tab = curTab();
   for (const id of ['btnSplitRow', 'btnSplitCol', 'btnBroadcast']) $(`#${id}`).disabled = !tab;
   $('#btnBroadcast').className = tab?.broadcast ? 'on warn' : '';
-  $('#btnBroadcast').textContent = tab?.broadcast ? '동시 입력 켜짐' : '동시 입력';
+  $('#btnBroadcast .lbl').textContent = tab?.broadcast ? tr`동시 입력 켜짐` : tr`동시 입력`;
   $('#btnSftp').className = S.sftpOpen ? 'on' : '';
 }
 
@@ -723,8 +946,8 @@ const logLine = ({ t, text }) => {
 function renderLog() {
   const pane = S.panes.get(logPane);
   const body = $('#logBody');
-  $('#logTitle').textContent = pane ? `기록: ${pane.name}` : '기록';
-  body.textContent = pane?.log.length ? pane.log.map(logLine).join('\n') : '아직 보낸 요청이 없습니다.';
+  $('#logTitle').textContent = pane ? tr`기록: ${pane.name}` : tr`기록`;
+  body.textContent = pane?.log.length ? pane.log.map(logLine).join('\n') : tr`아직 보낸 요청이 없습니다.`;
   body.scrollTop = body.scrollHeight;
 }
 api.on('op:log', (paneId, entry) => {
@@ -736,7 +959,7 @@ api.on('op:log', (paneId, entry) => {
 });
 $('#sftpLog').onclick = () => {
   const pane = activePane();
-  if (!pane) return toast('열린 세션이 없습니다', true);
+  if (!pane) return toast(tr`열린 세션이 없습니다`, true);
   logPane = pane.id;
   $('#logDlg').showModal();
   renderLog(); // 창이 보인 뒤에 그려야 맨 아래(최근 기록)로 내려간다
@@ -755,11 +978,11 @@ function sftpSync(force = false) {
   if (!ready) {
     F.paneId = null;
     $('#sftpPath').value = '';
-    sftpMessage(pane ? '세션이 연결되면 파일 목록이 표시됩니다.' : '세션을 열면 그 서버의 파일을 볼 수 있습니다.');
+    sftpMessage(pane ? tr`세션이 연결되면 파일 목록이 표시됩니다.` : tr`세션을 열면 그 서버의 파일을 볼 수 있습니다.`);
     return;
   }
   if (F.paneId !== pane.id || force) {
-    if (F.paneId !== pane.id) { F.path = ''; F.entries = []; F.sel.clear(); sftpMessage('불러오는 중...'); }
+    if (F.paneId !== pane.id) { F.path = ''; F.entries = []; F.sel.clear(); sftpMessage(tr`불러오는 중...`); }
     F.paneId = pane.id;
     sftpLoad(pane.cwd);
     askTermCwd(pane);
@@ -792,7 +1015,7 @@ async function sftpLoad(dir, quiet = false) {
 }
 
 function renderFiles() {
-  if (!F.entries.length) { sftpMessage('빈 폴더입니다.'); return; }
+  if (!F.entries.length) { sftpMessage(tr`빈 폴더입니다.`); return; }
   $('#sftpList').replaceChildren(...F.entries.map((en, i) => h('div', {
     class: `frow${en.dir ? ' d' : ''}${F.sel.has(en.name) ? ' sel' : ''}`,
     title: en.name,
@@ -802,11 +1025,11 @@ function renderFiles() {
       if (!F.sel.has(en.name)) { F.sel.clear(); F.sel.add(en.name); F.anchor = i; renderFiles(); }
       const names = [...F.sel];
       menu(e, [
-        en.dir && names.length === 1 && { label: '열기', run: () => sftpLoad(joinRemote(F.path, en.name)) },
-        { label: names.length > 1 ? `다운로드 (${names.length}개)` : '다운로드', run: () => sftpDownload(names) },
-        names.length === 1 && { label: '이름 변경', run: () => sftpRename(en.name) },
+        en.dir && names.length === 1 && { label: tr`열기`, icon: 'folder', hot: 'Enter', run: () => sftpLoad(joinRemote(F.path, en.name)) },
+        { label: names.length > 1 ? tr`다운로드 (${names.length}개)` : tr`다운로드`, icon: 'download', hot: 'D', run: () => sftpDownload(names) },
+        names.length === 1 && { label: tr`이름 변경`, icon: 'edit', hot: 'R', run: () => sftpRename(en.name) },
         '-',
-        { label: names.length > 1 ? `삭제 (${names.length}개)` : '삭제', danger: true, run: () => sftpRemove(names) },
+        { label: names.length > 1 ? tr`삭제 (${names.length}개)` : tr`삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => sftpRemove(names) },
       ]);
     },
   }, h('span', { class: 'fname' }, en.dir ? `${en.name}/` : en.name),
@@ -833,13 +1056,13 @@ function selectRow(e, i) {
 
 function sftpDownload(names) {
   if (!F.paneId) return;
-  if (!names.length) { toast('다운로드할 항목을 먼저 선택하세요.'); return; }
+  if (!names.length) { toast(tr`다운로드할 항목을 먼저 선택하세요.`); return; }
   api.sftp.download(F.paneId, names.map((n) => joinRemote(F.path, n))).catch(fail);
 }
 async function sftpRename(name) {
-  const next = await askText({ title: '새 이름', value: name });
+  const next = await askText({ title: tr`새 이름`, value: name });
   if (!next?.trim() || next === name) return;
-  if (next.includes('/')) { toast('이름에 / 를 쓸 수 없습니다.', true); return; }
+  if (next.includes('/')) { toast(tr`이름에 / 를 쓸 수 없습니다.`, true); return; }
   api.sftp.rename(F.paneId, joinRemote(F.path, name), joinRemote(F.path, next.trim())).then(() => sftpLoad(F.path), fail);
 }
 function sftpRemove(names) {
@@ -856,9 +1079,9 @@ $('#sftpPath').addEventListener('keydown', (e) => {
 $('#sftpDownload').onclick = () => sftpDownload([...F.sel]);
 $('#sftpUpload').onclick = () => F.paneId && api.sftp.pickUpload(F.paneId, F.path).catch(fail);
 $('#sftpMkdir').onclick = async () => {
-  const name = await askText({ title: '새 폴더 이름' });
+  const name = await askText({ title: tr`새 폴더 이름` });
   if (!name?.trim()) return;
-  if (name.includes('/')) { toast('이름에 / 를 쓸 수 없습니다.', true); return; }
+  if (name.includes('/')) { toast(tr`이름에 / 를 쓸 수 없습니다.`, true); return; }
   api.sftp.mkdir(F.paneId, joinRemote(F.path, name.trim())).then(() => sftpLoad(F.path), fail);
 };
 
@@ -893,8 +1116,8 @@ api.on('sftp:progress', (job) => {
 function renderJobs() {
   $('#sftpJobs').replaceChildren(...[...F.jobs.values()].reverse().map((j) => {
     const pct = j.state === 'done' ? 100 : j.total ? Math.floor((j.done / j.total) * 100) : 0;
-    const kind = j.kind === 'up' ? '업로드' : '다운로드';
-    const status = j.state === 'error' ? `실패: ${j.error}` : j.state === 'done' ? `완료 (파일 ${j.count}개)` : `${j.file} ${pct}%`;
+    const kind = j.kind === 'up' ? tr`업로드` : tr`다운로드`;
+    const status = j.state === 'error' ? tr`실패: ${j.error}` : j.state === 'done' ? tr`완료 (파일 ${j.count}개)` : `${j.file} ${pct}%`;
     return h('div', { class: `job ${j.state}` },
       h('div', { class: 'jt' }, h('span', {}, kind), h('span', { class: 'jn' }, j.label),
         j.state === 'error' && h('button', { class: 'x', onclick: () => { F.jobs.delete(j.id); renderJobs(); } }, '×')),
@@ -921,8 +1144,8 @@ $('#btnImport').onclick = async () => {
   try {
     const { result, state } = await api.store.importSshConfig();
     applyState(state);
-    const lines = [`~/.ssh/config 에서 ${result.added}개를 가져왔습니다.${result.skipped ? ` (이미 있는 ${result.skipped}개는 건너뜀)` : ''}`];
-    if (result.unresolved.length) lines.push(`점프 호스트를 연결하지 못함: ${result.unresolved.join(', ')}`);
+    const lines = [tr`~/.ssh/config 에서 ${result.added}개를 가져왔습니다.${result.skipped ? tr` (이미 있는 ${result.skipped}개는 건너뜀)` : ''}`];
+    if (result.unresolved.length) lines.push(tr`점프 호스트를 연결하지 못함: ${result.unresolved.join(', ')}`);
     toast(lines.join('\n'));
   } catch (e) {
     fail(e);
@@ -1037,6 +1260,20 @@ const COMMANDS = {
 };
 for (let n = 1; n <= 9; n++) COMMANDS[`tab${n}`] = () => { if (S.tabs[n - 1]) activateTab(S.tabs[n - 1].id); };
 
+// 우클릭 메뉴 항목: 단축키가 있는 명령은 같은 명령을 부르고 단축키를 옆에 보여 준다.
+function cmdItem(label, name, key, ic) {
+  return { label, key, icon: ic, run: () => runCommand(name) };
+}
+// 세션 목록의 빈 곳을 우클릭했을 때
+$('#tree').addEventListener('contextmenu', (e) => {
+  if (e.target.closest('.node')) return;
+  menu(e, [
+    cmdItem(tr`새 세션`, 'newSession', '⌘N', 'plus'),
+    { label: tr`새 폴더`, icon: 'newFolder', hot: 'F', run: () => newFolder() },
+    cmdItem(tr`세션 찾기`, 'findSession', '⌘P', 'search'),
+  ]);
+});
+
 // 대화상자가 열려 있으면 그 안의 입력에 방해되지 않게 전체 선택만 받는다.
 function runCommand(name) {
   if (!Object.hasOwn(COMMANDS, name)) return;
@@ -1078,6 +1315,49 @@ window.addEventListener('keydown', (e) => {
 }, true);
 
 // ---------- boot ----------
+for (const [id, name] of Object.entries({
+  btnImport: 'download', // "+ 세션" 같은 버튼은 글자에 이미 + 가 있어 아이콘을 붙이지 않는다
+  btnSplitRow: 'splitRow', btnSplitCol: 'splitCol', btnBroadcast: 'broadcast', btnSftp: 'files',
+  sftpUp: 'up', sftpRefresh: 'refresh', sftpUpload: 'upload', sftpDownload: 'download', sftpMkdir: 'newFolder', sftpLog: 'list', sftpFollow: 'follow',
+})) decorate(id, name);
+
+// ---------- 언어 ----------
+// index.html 에 적힌 한국어 문구(글자, title, placeholder) 중 번역표에 있는 것을 모아 두고, 언어를 바꿀 때 고쳐 쓴다.
+// 세션 이름처럼 사용자가 적은 글자는 건드리지 않도록, 처음 한 번만 모은다 (이때는 목록이 아직 비어 있다).
+const staticTexts = [];
+(() => {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const node = n;
+    const text = node.nodeValue.trim();
+    if (!text || !I18N.has(text) || node.parentElement.closest('.fold')) continue;
+    const [pre, post] = [node.nodeValue.match(/^\s*/)[0], node.nodeValue.match(/\s*$/)[0]];
+    staticTexts.push([(v) => { node.nodeValue = pre + v + post; }, text]);
+  }
+  for (const el of document.querySelectorAll('[title], [placeholder]')) {
+    for (const attr of ['title', 'placeholder']) {
+      const text = el.getAttribute(attr);
+      if (text && I18N.has(text)) staticTexts.push([(v) => el.setAttribute(attr, v), text]);
+    }
+  }
+})();
+function setLang(lang) {
+  I18N.setLang(lang);
+  document.documentElement.lang = I18N.getLang();
+  for (const [apply, text] of staticTexts) apply(tr(text));
+  for (const apply of relabel) apply();
+  renderTree();
+  renderSnippets();
+  renderDeploys();
+  renderTabs();
+  renderJobs();
+  for (const p of S.panes.values()) {
+    p.stateEl.textContent = stateText(p.state);
+    p.el.querySelector('.pane-cmd .lbl').textContent = tr`명령`;
+  }
+  if (S.sftpOpen) { if (F.paneId) renderFiles(); else sftpSync(); }
+}
+api.on('ui:lang', setLang);
 $('#sftpFollow').classList.toggle('on', S.follow);
 // SFTP 패널은 기본으로 열어 두고, 닫았으면 다음 실행 때도 닫힌 채로 시작한다.
 if (pref('sftpOpen', true) !== false) toggleSftp();

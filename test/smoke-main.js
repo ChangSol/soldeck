@@ -17,7 +17,8 @@ let boxAnswer = () => 0;
 let syncAnswer = 0;
 dialog.showMessageBox = async (_w, o) => { boxes.push(o.message); return { response: boxAnswer(o) }; };
 dialog.showMessageBoxSync = (_w, o) => { boxes.push(o.message); return syncAnswer; };
-dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(T.tmp, 'back')] });
+let openAnswer = [path.join(T.tmp, 'back')];
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: openAnswer });
 // 클립보드는 실제 시스템 클립보드 대신 기록만 한다 (테스트가 사용자의 클립보드를 덮어쓰지 않게).
 const clips = [];
 clipboard.writeText = (text) => { clips.push(text); };
@@ -76,14 +77,24 @@ async function run(win) {
     ] });
     return S.sessions.length;
   })()`);
+  // A2. 배포 작업 만들기. 대상 서버 이름은 명령에 그대로 들어가므로 옵션처럼 읽히는 값은 받지 않는다
+  R.deployHostRejected = await js(`api.store.saveDeploy({ name: 'x', hosts: '-oProxyCommand=id', steps: [{ send: 'scp {file} {host}:' }] }).then(() => false, (e) => /쓸 수 없는 글자/.test(e.message))`);
+  R.deployWaitRequired = await js(`api.store.saveDeploy({ name: 'x', steps: [{ send: 'sudo ls' }, { send: 'pw', masked: true }] }).then(() => false, (e) => /기다릴 문구/.test(e.message))`);
+  R.deployAskNotStored = await js(`api.store.saveDeploy({ name: 'ask-test', steps: [{ send: 'sudo ls' }, { wait: '[sudo]', send: 'typed-but-ask', masked: true, ask: true }] }).then((st) => { const s = st.deploys.find((d) => d.name === 'ask-test').steps[1]; return s.ask === true && s.hasValue === false; })`);
+  await js(`api.store.saveDeploy({ name: 'dep-test', remoteDir: ${JSON.stringify(path.join(T.tmp, 'remote', 'dropdir'))}, hosts: 'was-test', steps: [
+    { wait: 'PROMPT', send: 'echo dep-$((2+3)) {name} {host} {file}' },
+    { wait: 'never-asked:', send: 'deploy-secret', masked: true },
+    { wait: 'PROMPT', send: 'echo held-$((3+4))', hold: true },
+  ] }).then(applyState)`);
 
   // B. 비밀번호는 암호화되어 저장되고 화면 쪽으로는 나가지 않는다
   const raw = fs.readFileSync(path.join(T.userData, 'sessions.enc')).toString('latin1');
-  R.plaintextInFile = ['pw-secret', 'pw-saved', '127.0.0.1', 'bastion', 'alice', 'step-secret', 'auto-ok'].some((w) => raw.includes(w));
+  R.plaintextInFile = ['pw-secret', 'pw-saved', '127.0.0.1', 'bastion', 'alice', 'step-secret', 'auto-ok', 'deploy-secret', 'was-test', 'dep-test', 'typed-but-ask'].some((w) => raw.includes(w));
   R.legacyFileRemoved = !fs.existsSync(path.join(T.userData, 'sessions.json'));
   R.legacyMigrated = await js(`!!__sid('legacy-migrated')`);
   R.rendererSeesSecret = await js(`JSON.stringify(S.sessions).includes('secret') || JSON.stringify(S.sessions).includes('pw-secret')`);
   R.stepSecretHidden = await js(`(() => { const st = S.sessions.find((s) => s.name === 'auto').steps; return !JSON.stringify(S.sessions).includes('step-secret') && st.length === 2 && st[1].masked && st[1].hasValue && st[1].send === '' && !('enc' in st[1]); })()`);
+  R.deploySecretHidden = await js(`(() => { const dp = S.deploys.find((d) => d.name === 'dep-test'); const all = JSON.stringify(S.deploys); return !all.includes('deploy-secret') && !all.includes('enc') && !all.includes('lastFile') && dp.steps.length === 3 && dp.steps[1].hasValue && dp.steps[2].hold === true && dp.hosts[0] === 'was-test'; })()`);
   R.stepRejected = await js(`api.store.saveSession({ host: 'h', user: 'u', steps: [{ wait: '', send: '', masked: true }] }).then(() => false, (e) => /보낼 값/.test(e.message))`);
   R.hasPasswordFlag = await js(`S.sessions.find((s) => s.name === 'pw-saved').hasPassword`);
   R.jumpCycleRejected = await js(`api.store.saveSession({ ...S.sessions.find((s) => s.name === 'bastion'), jumpId: __sid('dev-1') }).then(() => false, (e) => /순환/.test(e.message))`);
@@ -150,6 +161,26 @@ async function run(win) {
   await cmdKey('KeyK', 'k');
   R.clearKey = await js(`__screen(activePane()).split('\\n').filter((l) => l.trim()).length <= 1 && !__screen(activePane()).includes('k-23')`);
 
+  // D4. 터미널 우클릭 메뉴: 항목마다 아이콘이 있고, 단축키가 있는 동작은 단축키를 함께 보여 준다. 버튼에도 아이콘이 붙는다
+  R.contextMenu = await js(`(() => {
+    activePane().termEl.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    const m = document.querySelector('.ctx');
+    const keys = m ? [...m.querySelectorAll('.mk')].map((k) => k.textContent) : [];
+    const ok = keys.includes('⌘D') && keys.includes('⇧⌘W') && m.querySelectorAll('svg.ic').length >= 8 && !!document.querySelector('#btnSftp svg.ic');
+    closeMenu();
+    return ok;
+  })()`);
+  // 세션 우클릭 메뉴: 항목마다 키가 적혀 있고, 메뉴가 떠 있는 동안 그 키를 누르면 실행된다 (E -> 편집 창)
+  R.menuHotKey = await js(`(() => {
+    const node = [...document.querySelectorAll('#tree .node.session')].find((n) => n.textContent.includes('bastion'));
+    node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 300 }));
+    const keys = [...document.querySelectorAll('.ctx .mk')].map((k) => k.textContent).join(' ');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㄷ', code: 'KeyE', bubbles: true, cancelable: true }));
+    const ok = keys === '↵ R B E C ⌫' && !document.querySelector('.ctx') && document.querySelector('#sessionDlg').open && document.querySelector('#sessionForm').elements.name.value === 'bastion';
+    document.querySelector('#sessionDlg').close();
+    return ok;
+  })()`);
+
   // E. SFTP: Finder 에서 끌어다 놓기 업로드 (실제 드래그 이벤트를 주입)
   const remote = path.join(T.tmp, 'remote');
   R.sftpOpenByDefault = await js(`S.sftpOpen && !document.querySelector('#sftp').hidden && document.querySelector('#btnSftp').className === 'on'`);
@@ -193,6 +224,9 @@ async function run(win) {
   await js(`document.querySelector('#logClose').click(); true`);
 
   // F3. 자주 쓰는 명령: 기본 예시가 있고, 누르면 고른 파일과 현재 폴더를 채워 터미널에 넣는다 (Enter 전에는 실행되지 않는다)
+  // 사이드바의 명령 목록은 처음에 접혀 있고 제목을 누르면 펴진다. 터미널 창의 "명령" 버튼으로도 고를 수 있다
+  R.foldSidebar = await js(`(() => { const body = document.querySelector('#snippets'); const was = body.hidden && document.querySelector('#deploys').hidden; document.querySelector('#snipTitle').click(); return was && !body.hidden; })()`);
+  R.paneMenu = await js(`(() => { activePane().el.querySelector('.pane-cmd').click(); const m = document.querySelector('.ctx'); const ok = !!m && m.textContent.includes(S.snippets[0].name) && m.textContent.includes('작업: dep-test'); closeMenu(); return ok; })()`);
   R.snippetDefaults = await js(`S.snippets.length >= 3 && document.querySelectorAll('#snippets .snippet').length === S.snippets.length`);
   await js(`api.store.saveSnippet({ name: 'snip-test', command: 'echo snip-$((6+1)) {dir} {file}' }).then(applyState)`);
   R.snippetNeedsFile = await js(`(() => { F.sel.clear(); runSnippet(S.snippets.find((s) => s.name === 'snip-test')); return document.querySelector('#toast').textContent.includes('파일을 먼저 선택'); })()`);
@@ -206,6 +240,36 @@ async function run(win) {
   R.snippetNotRun = !(await js(`${flat}.includes('snip-7')`));
   await js(`onInput(activePane(), '\\r'); true`);
   R.snippetRun = await until(`${flat}.includes(${JSON.stringify(`snip-7 ${remote} ${remote}/drop.txt`)})`, 5000);
+
+  // F4. 배포 작업: 파일을 올리고 단계를 입력한다. 묻지 않은 비밀값은 보내지 않고, "Enter 직접" 명령은 Enter 전에는 실행되지 않는다
+  await settle();
+  // 테스트를 돌리는 사람의 셸 프롬프트 모양을 모르므로, 지금 화면의 프롬프트 끝 글자를 기다릴 문구로 쓴다.
+  const promptEnd = await js(`__screen(activePane()).split('\\n').map((l) => l.trimEnd()).filter(Boolean).at(-1).slice(-1)`);
+  await js(`(async () => {
+    const dp = S.deploys.find((d) => d.name === 'dep-test');
+    await api.store.saveDeploy({ ...dp, hosts: dp.hosts.join(','), steps: dp.steps.map((st) => ({ ...st, wait: st.wait === 'PROMPT' ? ${JSON.stringify(promptEnd)} : st.wait })) }).then(applyState);
+    editDeploy(S.deploys.find((d) => d.name === 'dep-test'));
+  })()`);
+  await wait(300);
+  fs.writeFileSync(path.join(T.tmp, 'smoke-deploy.png'), (await win.webContents.capturePage()).toPNG());
+  R.deployDialog = await js(`(() => { const rows = [...document.querySelectorAll('#deployStepList .step')]; return rows.length === 3 && rows[1].querySelector('.step-send').type === 'password' && rows[1].querySelector('.step-send').value === '' && rows[2].querySelector('.step-hold').checked; })()`);
+  await js(`document.querySelector('#deployForm').requestSubmit(); true`);
+  await until(`!document.querySelector('#deployDlg').open`, 3000);
+  R.deployDialog = R.deployDialog && await js(`S.deploys.find((d) => d.name === 'dep-test').steps[1].hasValue`);
+  openAnswer = [path.join(T.tmp, 'local', 'drop.txt')];
+  fs.writeFileSync(path.join(T.tmp, 'local', 'drop.txt'), 'deployed');
+  await js(`[...document.querySelectorAll('#deploys .snippet')].find((n) => n.textContent.includes('dep-test')).click(); true`);
+  const depFile = path.join(remote, 'dropdir', 'drop.txt');
+  R.deployRun = await until(`${flat}.includes(${JSON.stringify(`dep-5 drop.txt was-test ${depFile}`)})`, 10000)
+    && fs.readFileSync(depFile, 'utf8') === 'deployed' && boxes.some((m) => m.includes('실행할까요'));
+  R.deployHold = await until(`${flat}.includes('입력해 두었습니다')`, 8000);
+  await wait(800);
+  R.deployHold = R.deployHold && !(await js(`${flat}.includes('held-7')`));
+  await js(`onInput(activePane(), '\\r'); true`);
+  R.deployDone = await until(`${flat}.includes('held-7') && ${flat}.includes('모든 단계를 입력했습니다')`, 8000)
+    && !(await js(`${flat}.includes('deploy-secret')`));
+  openAnswer = [path.join(T.tmp, 'back')];
+  fs.writeFileSync(path.join(T.tmp, 'smoke-deploy-run.png'), (await win.webContents.capturePage()).toPNG());
 
   // G. 저장된 비밀번호로 접속 / 틀린 비밀번호
   await js(`openTab([__sid('pw-saved')]); true`);
@@ -253,11 +317,33 @@ async function run(win) {
   await cmdKey('BracketRight', '}', { shiftKey: true });
   R.tabCycle = await js(`S.tabs.indexOf(curTab()) === (${tabIdx} + 1) % S.tabs.length`);
   const tabCount = await js(`S.tabs.length`);
+  // 탭을 옮기면 다음 화면 갱신 때 터미널로 포커스가 돌아간다. 그 뒤에 눌러야 검색 칸의 포커스를 빼앗기지 않는다.
+  await wait(400);
   await cmdKey('KeyP', 'p');
   const inFilter = await js(`document.activeElement.id === 'treeFilter'`);
   await js(`(() => { const f = document.activeElement; f.value = 'dev-2'; f.dispatchEvent(new Event('input')); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()`);
   R.findSession = inFilter && await until(`S.tabs.length === ${tabCount + 1} && tabPanes(curTab())[0].name === 'dev-2'`, 3000);
   R.findSession = R.findSession && await js(`document.querySelector('#treeFilter').value === '' && S.filter === ''`);
+
+  // K3. 언어: 메뉴에서 English 를 고르면 화면, 메뉴, 메인 프로세스의 오류 문구가 영어로 바뀌고 저장된다. 한국어를 고르면 돌아온다
+  const findMenu = (label, items = Menu.getApplicationMenu().items) => {
+    for (const it of items) {
+      if (it.label === label) return it;
+      const hit = it.submenu && findMenu(label, it.submenu.items);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  findMenu('English').click();
+  R.langEnglish = await until(`document.querySelector('#btnNewSession').textContent === '+ Session'`, 3000)
+    && await js(`document.querySelector('#treeFilter').placeholder === 'Search by name or host' && document.querySelector('#snipTitle').textContent.includes('Commands') && document.documentElement.lang === 'en'`)
+    && !!findMenu('View') && !findMenu('보기')
+    && await js(`api.store.saveSession({ user: 'u' }).then(() => false, (e) => /Enter a host/.test(e.message))`)
+    && require('../src/store').getLang() === 'en';
+  fs.writeFileSync(path.join(T.tmp, 'smoke-en.png'), (await win.webContents.capturePage()).toPNG());
+  findMenu('한국어').click();
+  R.langBack = await until(`document.querySelector('#btnNewSession').textContent === '+ 세션'`, 3000) && !!findMenu('보기')
+    && await js(`api.store.get().then((st) => st.lang === 'ko')`);
 
   // L. 분할 창 닫기, 연결 중 창 닫기 확인
   const before = await js(`S.panes.size`);

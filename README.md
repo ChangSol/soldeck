@@ -1,4 +1,4 @@
-# SSHDeck
+# SolDeck
 
 세션 트리, 탭/분할 터미널, 동시 입력, SFTP, 점프 호스트를 지원하는 macOS용 SSH 클라이언트.
 Electron, xterm.js, ssh2 로 만들었다.
@@ -15,6 +15,8 @@ Electron, xterm.js, ssh2 로 만들었다.
 - 인증: 비밀번호, 키 파일, SSH agent, OTP(keyboard-interactive)
 - 점프 호스트: 다른 세션을 경유지로 지정 (여러 단계 가능)
 - 접속 후 자동 입력: 접속한 뒤 정해 둔 줄을 차례로 입력 (예: 베스천에서 `sudo su -` 후 `ssh 대상`)
+- 작업: 파일을 접속한 서버에 올리고, 정해 둔 명령을 대상 서버마다 차례로 입력 (예: 베스천을 거쳐 jar 배포)
+- 언어: 한국어(기본), 영어
 - 호스트 키 확인: 첫 접속 때 지문 확인, 이후 바뀌면 차단
 
 ## 요구 사항
@@ -28,17 +30,17 @@ Electron, xterm.js, ssh2 로 만들었다.
 ## 설치
 
 ```
-git clone https://github.com/ChangSol/sshdeck.git
-cd sshdeck
+git clone https://github.com/ChangSol/soldeck.git
+cd soldeck
 npm install
 node node_modules/electron/install.js
 npm run pack
-cp -R dist/SSHDeck-darwin-arm64/SSHDeck.app /Applications/
+cp -R dist/SolDeck-darwin-arm64/SolDeck.app /Applications/
 ```
 
 - `npm install` 만으로는 Electron 실행 파일이 받아지지 않는다. 이 저장소의 `.npmrc` 가 패키지 설치 스크립트를 막아 두었기 때문이며, 그래서 둘째 줄(`install.js`)을 따로 실행한다.
-- `npm run pack` 이 끝나면 `dist/SSHDeck-darwin-arm64/SSHDeck.app` 이 생긴다. 이것을 응용 프로그램 폴더로 복사하면 설치가 끝난다.
-- 처음 실행하면 macOS 가 "SSHDeck 이 키체인의 `SSHDeck Safe Storage` 에 접근하려고 합니다"라고 묻는다. 세션 파일을 암호화하는 키이므로 "항상 허용"을 누른다. 거부하면 세션을 저장하거나 읽을 수 없다.
+- `npm run pack` 이 끝나면 `dist/SolDeck-darwin-arm64/SolDeck.app` 이 생긴다. 이것을 응용 프로그램 폴더로 복사하면 설치가 끝난다.
+- 처음 실행하면 macOS 가 "SolDeck 이 키체인의 `SolDeck Safe Storage` 에 접근하려고 합니다"라고 묻는다. 세션 파일을 암호화하는 키이므로 "항상 허용"을 누른다. 거부하면 세션을 저장하거나 읽을 수 없다.
 
 앱으로 만들지 않고 바로 띄워 보려면 `npm run pack` 대신 `npm start` 를 실행한다.
 
@@ -53,8 +55,8 @@ cp -R dist/SSHDeck-darwin-arm64/SSHDeck.app /Applications/
 
 ## 업데이트와 삭제
 
-- 업데이트: SSHDeck 을 종료하고 `git pull`, `npm install`, `npm run pack` 을 실행한 뒤, 응용 프로그램 폴더의 기존 `SSHDeck.app` 을 지우고 새로 만든 앱을 복사한다. 임시 서명이라 새로 만든 앱은 키체인 접근 허용을 다시 물을 수 있다.
-- 삭제: `/Applications/SSHDeck.app` 과 `~/Library/Application Support/SSHDeck` 폴더를 지우고, "키체인 접근" 앱에서 `SSHDeck Safe Storage` 항목을 지운다. 폴더를 지우면 저장한 세션도 함께 사라진다.
+- 업데이트: SolDeck 을 종료하고 `git pull`, `npm install`, `npm run pack` 을 실행한 뒤, 응용 프로그램 폴더의 기존 `SolDeck.app` 을 지우고 새로 만든 앱을 복사한다. 임시 서명이라 새로 만든 앱은 키체인 접근 허용을 다시 물을 수 있다.
+- 삭제: `/Applications/SolDeck.app` 과 `~/Library/Application Support/SolDeck` 폴더를 지우고, "키체인 접근" 앱에서 `SolDeck Safe Storage` 항목을 지운다. 폴더를 지우면 저장한 세션도 함께 사라진다.
 
 ## 문제 해결
 
@@ -89,6 +91,10 @@ cp -R dist/SSHDeck-darwin-arm64/SSHDeck.app /Applications/
 
 단축키는 상단 메뉴(세션, 터미널, 보기)에도 나와 있어 메뉴에서 골라도 된다.
 
+우클릭 메뉴에서는 항목 옆에 키가 적혀 있다. 메뉴가 떠 있는 동안 그 키를 누르면 바로 실행된다 (예: 세션 메뉴에서 E 는 편집, Backspace 는 삭제). 위/아래 화살표와 Enter 로 고르고 Esc 로 닫을 수도 있다. 터미널, 탭, 세션 목록의 빈 곳에도 우클릭 메뉴가 있다.
+
+언어는 메뉴 "보기 > 언어 (Language)"에서 바꾼다. 바로 적용되고 다음 실행 때도 유지된다.
+
 터미널에서 마우스로 범위를 선택하면 바로 클립보드에 복사된다 (Cmd+C 를 누르지 않아도 된다).
 
 ## 점프 호스트
@@ -113,13 +119,34 @@ SFTP 패널의 "터미널 따라가기"가 켜져 있으면, 터미널에서 `cd
 
 ## 자주 쓰는 명령
 
-왼쪽 아래 "자주 쓰는 명령"에 명령을 저장해 두고, 누르면 현재 터미널에 그대로 들어간다. 실행은 Enter 를 직접 눌러야 하므로 넣은 뒤 고칠 수 있다.
+왼쪽 아래 "자주 쓰는 명령"에 명령을 저장해 두고, 누르면 현재 터미널에 그대로 들어간다. 목록은 제목을 눌러 접고 펴며(처음에는 접혀 있다), 터미널 창 머리줄의 "명령" 버튼으로도 고를 수 있다. 실행은 Enter 를 직접 눌러야 하므로 넣은 뒤 고칠 수 있다.
 
 - `{file}` 은 SFTP 패널에서 고른 파일(여러 개면 공백으로 나열)의 전체 경로로, `{dir}` 은 SFTP 패널의 현재 폴더로 바뀐다.
 - 예: 베스천에 올린 파일을 다른 서버로 보내려면 `scp {file} app@target:/data/` 를 저장해 두고, SFTP 패널에서 파일을 고른 뒤 누른다.
 - 처음에는 `scp`, `rsync` 등의 예시가 들어 있다. 우클릭으로 고치거나 지울 수 있다.
 - 동시 입력이 켜져 있으면 모든 분할 창에 들어간다.
 - 명령은 화면에 그대로 보이므로 비밀번호를 적지 않는다.
+
+## 작업
+
+파일을 서버에 올린 뒤 명령 여러 개를 순서대로 입력하는 일을 한 번에 한다. 점프 호스트를 쓸 수 없어 베스천에 파일을 올리고 `sudo scp` 로 넘긴 뒤 배포 스크립트를 돌리는 경우에 쓴다.
+왼쪽 아래 "작업"의 "+ 작업"으로 만들고, 베스천 세션의 터미널에서 작업을 누르면 파일 선택, 내용 확인, 업로드, 명령 입력 순으로 진행한다.
+
+| 보낼 내용 | 기다릴 문구 | 체크 |
+|---|---|---|
+| `sudo scp {file} {host}:/app/` | | |
+| | `[sudo]` | 비밀값, 매번 묻기 |
+| `sudo ssh {host}` | | |
+| `sh /app/deploy.sh` | | Enter 직접 |
+| `exit` | | |
+
+- `{file}` 은 올라간 파일의 경로, `{name}` 은 파일 이름, `{host}` 는 대상 서버로 바뀐다. 대상 서버를 쉼표로 여러 개 적으면 서버마다 같은 단계를 되풀이한다.
+- 명령은 앞 명령이 끝나 셸 프롬프트(`$ # % >` 로 끝나는 줄)가 다시 나오면 입력한다. 프롬프트 모양이 다르면 "기다릴 문구"에 적는다.
+- 비밀값은 "기다릴 문구"가 필수이고, 그 문구가 나온 물음에만 보낸다. 묻지 않으면 건너뛰고, 거부되면 멈춘다.
+- "매번 묻기"를 체크한 비밀값은 저장하지 않는다. 실행 중 그 물음이 나오면 입력받아 보내고, 실행이 끝나면 잊는다.
+- "Enter 직접"을 체크한 명령은 입력만 해 두고 멈춘다. Enter 를 누르면 실행하고 이어 가며, Ctrl+C 를 누르면 중단한다.
+- 진행 중에 키를 누르면 남은 단계를 중단한다. 같은 이름의 파일이 서버에 있으면 덮어쓴다.
+- 터미널에 직접 치는 것과 같은 통로만 쓴다. 처음 접속하는 서버의 호스트 키 물음(yes/no)에는 답하지 않으므로 먼저 손으로 한 번 접속해 둔다.
 
 ## SFTP 기록
 
@@ -152,8 +179,8 @@ SFTP 패널의 "기록" 버튼을 누르면, 패널에서 한 동작을 앱이 �
 
 ## 저장 위치와 보안
 
-- 세션, 폴더, 호스트 키 지문: `~/Library/Application Support/SSHDeck/sessions.enc`
-  파일 전체를 Electron safeStorage(macOS Keychain 의 `SSHDeck Safe Storage` 키)로 암호화한다. 다른 Mac 으로 복사하면 열 수 없다.
+- 세션, 폴더, 호스트 키 지문: `~/Library/Application Support/SolDeck/sessions.enc`
+  파일 전체를 Electron safeStorage(macOS Keychain 의 `SolDeck Safe Storage` 키)로 암호화한다. 다른 Mac 으로 복사하면 열 수 없다.
 - 초기 버전이 만든 평문 `sessions.json` 이 남아 있으면 첫 실행 때 암호화 파일로 옮기고 지운다.
 - 세션에 비밀번호를 입력해 두면 암호화해 저장한다. 디스크에 아무 비밀번호도 남기지 않으려면 비밀번호 칸을 비워 두고 접속할 때마다 입력한다.
 - 잠금이 풀린 Mac 에서는 저장된 세션을 누구나 열 수 있다. 자리를 비울 때는 화면을 잠근다.

@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
-const EVENTS = ['term:data', 'term:status', 'term:closed', 'sftp:progress', 'op:log', 'ui:prompt', 'ui:error', 'menu:cmd'];
+const EVENTS = ['term:data', 'term:status', 'term:closed', 'sftp:progress', 'op:log', 'ui:prompt', 'ui:error', 'ui:lang', 'menu:cmd'];
 
 contextBridge.exposeInMainWorld('api', {
   store: {
@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('api', {
     deleteFolder: invoke('store:deleteFolder'),
     saveSnippet: invoke('store:saveSnippet'),
     deleteSnippet: invoke('store:deleteSnippet'),
+    saveDeploy: invoke('store:saveDeploy'),
+    deleteDeploy: invoke('store:deleteDeploy'),
     importSshConfig: invoke('store:importSshConfig'),
     pickKey: invoke('store:pickKey'),
   },
@@ -32,6 +34,9 @@ contextBridge.exposeInMainWorld('api', {
     download: invoke('sftp:download'),
     upload: invoke('sftp:upload'),
     pickUpload: invoke('sftp:pickUpload'),
+  },
+  deploy: {
+    run: invoke('deploy:run'),
   },
   clip: {
     write: (text) => ipcRenderer.send('clip:write', text),

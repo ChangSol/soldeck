@@ -63,7 +63,11 @@ input:focus, select:focus { border-color: var(--accent); }
   min-width: 170px;
 }
 .side-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px 6px; }
+.side-head button { padding: 3px 7px; }
+.side-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .side-title { flex: 1; font-weight: 600; }
+.side-title.fold { cursor: pointer; }
+.side-title.fold:hover { color: var(--accent); }
 #treeFilter { margin: 0 10px 8px; }
 #tree { flex: 1; overflow-y: auto; padding-bottom: 8px; }
 .side-foot { padding: 8px 10px; border-top: 1px solid var(--line); }
@@ -143,6 +147,7 @@ body.dragging .pane, body.dragging #sftp { pointer-events: none; }
 .pane.active .pane-head { color: var(--text); border-bottom-color: var(--accent); }
 .pane-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-state { margin-left: auto; font-size: 11px; }
+.pane-head .pane-cmd { padding: 0 8px; font-size: 11px; line-height: 18px; }
 .pane-state.connecting { color: var(--warn); }
 .pane-state.closed { color: var(--danger); }
 .tabview.broadcast .pane-head { background: #4a2326; color: #ffd0cc; }
@@ -151,7 +156,8 @@ body.dragging .pane, body.dragging #sftp { pointer-events: none; }
 
 /* ---------- sftp ---------- */
 #sftp { width: 380px; flex: none; min-width: 260px; display: flex; flex-direction: column; background: var(--panel); position: relative; }
-.sftp-head { display: flex; gap: 6px; padding: 6px 8px 0; align-items: center; }
+.sftp-head { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px 0; align-items: center; }
+.sftp-head #sftpPath { flex: 1; }
 #sftpPath { flex: 1; font-family: Menlo, monospace; font-size: 12px; }
 .sftp-target { margin-left: auto; color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sftpList { flex: 1; overflow-y: auto; margin-top: 6px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg); }
@@ -186,10 +192,15 @@ body.dragging .pane, body.dragging #sftp { pointer-events: none; }
   background: var(--panel2); border: 1px solid #484b53; border-radius: 7px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
 }
-.ctx .item { padding: 5px 10px; border-radius: 4px; cursor: default; }
-.ctx .item:hover { background: var(--accent); color: #fff; }
+.ctx .item { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 4px; cursor: default; white-space: nowrap; }
+.ctx .item .mk { margin-left: auto; padding-left: 28px; color: var(--dim); font-size: 12px; }
+.ctx .item:hover .mk, .ctx .item.cur .mk { color: #dbe7ff; }
+.ic { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; display: inline-block; vertical-align: -2px; }
+button .ic { margin-right: 4px; }
+.pane-head .pane-cmd .ic { width: 11px; height: 11px; margin-right: 2px; vertical-align: -1px; }
+.ctx .item:hover, .ctx .item.cur { background: var(--accent); color: #fff; }
 .ctx .item.danger { color: #ff8f88; }
-.ctx .item.danger:hover { background: var(--danger); color: #fff; }
+.ctx .item.danger:hover, .ctx .item.danger.cur { background: var(--danger); color: #fff; }
 .ctx .sep { height: 1px; background: var(--line); margin: 4px 2px; }
 
 dialog {
@@ -223,8 +234,8 @@ dialog label.check { flex-direction: row; align-items: center; gap: 6px; }
 
 dialog .steps { display: flex; flex-direction: column; gap: 6px; color: var(--dim); font-size: 12px; }
 dialog .steps-head { display: flex; align-items: center; justify-content: space-between; }
-dialog #stepList { display: flex; flex-direction: column; gap: 5px; }
-dialog #stepList:empty { display: none; }
+dialog #stepList, dialog .step-list { display: flex; flex-direction: column; gap: 5px; }
+dialog #stepList:empty, dialog .step-list:empty { display: none; }
 dialog .step { display: flex; gap: 6px; align-items: center; }
 dialog .step input:not([type=checkbox]) { flex: 1; min-width: 0; }
 dialog .step input.step-send { flex: 1.6; }
@@ -232,7 +243,9 @@ dialog .step label.check { flex: none; white-space: nowrap; }
 dialog .step .x { flex: none; padding: 2px 7px; }
 
 .snip-head { border-top: 1px solid var(--line); }
-#snippets { max-height: 32%; overflow-y: auto; padding-bottom: 6px; flex: none; }
+#snippets { max-height: 24%; overflow-y: auto; padding-bottom: 6px; flex: none; }
+#deploys { max-height: 18%; overflow-y: auto; padding-bottom: 6px; flex: none; }
+#deployDlg { width: 720px; }
 .node.snippet { padding-left: 12px; }
 .snip-empty { padding: 2px 12px 8px; color: var(--dim); font-size: 12px; }
 

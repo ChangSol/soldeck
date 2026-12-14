@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const ssh = require('./ssh');
+const { tr } = require('./i18n');
 
 const fsp = fs.promises;
 const { posix } = path;
@@ -13,12 +14,12 @@ function describe(method, args, result) {
   const paths = args.filter((a) => typeof a === 'string');
   let text = `${VERB[method] || method} ${paths.join(' -> ')}`;
   if (method === 'realpath') text += ` = ${result}`;
-  if (method === 'readdir') text += ` (${result.length}개)`;
+  if (method === 'readdir') text += tr` (${result.length}개)`;
   return text;
 }
 const call = (obj, method, ...args) => new Promise((res, rej) => obj[method](...args, (e, r) => {
   const paneId = owner.get(obj);
-  if (paneId) ssh.log(paneId, e ? `${describe(method, args, [])} -> 실패: ${e.message}` : describe(method, args, r));
+  if (paneId) ssh.log(paneId, e ? tr`${describe(method, args, [])} -> 실패: ${e.message}` : describe(method, args, r));
   if (e) rej(e);
   else res(r);
 }));
@@ -93,13 +94,13 @@ async function downDir(s, rdir, ldir, job) {
 }
 
 async function download(paneId, remotePaths, localDir, notify) {
-  const label = remotePaths.length === 1 ? posix.basename(remotePaths[0]) : `${remotePaths.length}개 항목`;
+  const label = remotePaths.length === 1 ? posix.basename(remotePaths[0]) : tr`${remotePaths.length}개 항목`;
   const job = newJob('down', label, notify);
   try {
     const s = await sftpOf(paneId);
     for (const rp of remotePaths) {
       const name = posix.basename(rp);
-      if (!safeName(name)) throw new Error(`잘못된 파일 이름: ${name}`);
+      if (!safeName(name)) throw new Error(tr`잘못된 파일 이름: ${name}`);
       const target = await uniqueLocal(path.join(localDir, name));
       const st = await call(s, 'stat', rp);
       if (st.isDirectory()) await downDir(s, rp, target, job);
@@ -131,7 +132,7 @@ async function upDir(s, ldir, rdir, job) {
 
 // confirmOverwrite(name) -> 'overwrite' | 'skip' | 'cancel'
 async function upload(paneId, localPaths, remoteDir, notify, confirmOverwrite) {
-  const label = localPaths.length === 1 ? path.basename(localPaths[0]) : `${localPaths.length}개 항목`;
+  const label = localPaths.length === 1 ? path.basename(localPaths[0]) : tr`${localPaths.length}개 항목`;
   const job = newJob('up', label, notify);
   try {
     const s = await sftpOf(paneId);
@@ -150,6 +151,24 @@ async function upload(paneId, localPaths, remoteDir, notify, confirmOverwrite) {
     job.finish();
   } catch (e) {
     job.fail(e);
+  }
+}
+
+// 파일 하나를 올리고 서버 쪽 절대 경로를 돌려준다 (작업). 같은 이름이 있으면 덮어쓴다.
+async function put(paneId, localPath, remoteDir, notify) {
+  const job = newJob('up', path.basename(localPath), notify);
+  try {
+    const s = await sftpOf(paneId);
+    const st = await fsp.stat(localPath);
+    if (!st.isFile()) throw new Error(tr`파일만 올릴 수 있습니다 (폴더는 안 됩니다)`);
+    const dir = await call(s, 'realpath', remoteDir || '.');
+    const remote = posix.join(dir, path.basename(localPath));
+    await upFile(s, localPath, remote, st.size, job);
+    job.finish();
+    return remote;
+  } catch (e) {
+    job.fail(e);
+    throw e;
   }
 }
 
@@ -174,11 +193,11 @@ async function rmDir(s, dir) {
 async function remove(paneId, paths) {
   const s = await sftpOf(paneId);
   for (const p of paths) {
-    if (!p || posix.normalize(p) === '/') throw new Error('이 경로는 삭제할 수 없습니다');
+    if (!p || posix.normalize(p) === '/') throw new Error(tr`이 경로는 삭제할 수 없습니다`);
     const st = await call(s, 'lstat', p);
     if (st.isDirectory()) await rmDir(s, p);
     else await call(s, 'unlink', p);
   }
 }
 
-module.exports = { list, download, upload, mkdir, rename, remove };
+module.exports = { list, download, upload, put, mkdir, rename, remove };

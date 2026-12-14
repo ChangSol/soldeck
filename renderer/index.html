@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
-<title>SSHDeck</title>
+<title>SolDeck</title>
 <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -18,10 +18,15 @@
     <input id="treeFilter" type="search" placeholder="이름 또는 호스트 검색">
     <div id="tree"></div>
     <div class="side-head snip-head">
-      <span class="side-title" title="누르면 현재 터미널에 명령을 넣습니다. Enter 는 직접 눌러야 실행됩니다.">자주 쓰는 명령</span>
+      <span class="side-title fold" id="snipTitle" title="눌러서 접거나 폅니다. 명령을 누르면 현재 터미널에 넣고, Enter 는 직접 눌러야 실행됩니다. 터미널 창의 &quot;명령&quot; 버튼으로도 쓸 수 있습니다.">자주 쓰는 명령</span>
       <button id="btnNewSnippet" title="새 명령">+ 명령</button>
     </div>
     <div id="snippets"></div>
+    <div class="side-head snip-head">
+      <span class="side-title fold" title="누르면 파일을 골라 현재 터미널의 서버에 올리고, 저장해 둔 명령을 대상 서버마다 차례로 입력합니다. (예: jar 배포) 제목을 눌러 접거나 폅니다." id="taskTitle">작업</span>
+      <button id="btnNewDeploy" title="새 작업">+ 작업</button>
+    </div>
+    <div id="deploys"></div>
     <div class="side-foot">
       <button id="btnImport" title="~/.ssh/config 의 Host 를 세션으로 가져옵니다">~/.ssh/config 가져오기</button>
     </div>
@@ -127,6 +132,28 @@
   </form>
 </dialog>
 
+<dialog id="deployDlg">
+  <form id="deployForm" autocomplete="off">
+    <h3 id="deployDlgTitle">작업</h3>
+    <label>이름<input name="name" placeholder="예: API 서버 배포"></label>
+    <label>파일을 올릴 폴더 (접속한 서버, 예: 베스천)<input name="remoteDir" spellcheck="false" placeholder="비우면 홈 폴더"></label>
+    <label>대상 서버<input name="hosts" spellcheck="false" placeholder="예: was01, was02 (여러 대면 쉼표로 구분)"></label>
+    <div class="steps">
+      <div class="steps-head">
+        <span>대상 서버마다 터미널에 입력할 내용</span>
+        <button type="button" id="deployStepAdd">+ 단계</button>
+      </div>
+      <div id="deployStepList" class="step-list"></div>
+      <p class="note">{file} 은 올라간 파일의 경로, {name} 은 파일 이름, {host} 는 대상 서버로 바뀝니다.<br>명령은 앞 명령이 끝나 셸 프롬프트($, #)가 다시 나오면 입력합니다. 프롬프트 모양이 다르면 "기다릴 문구"에 적으세요.<br>비밀번호는 "비밀값"을 체크하고 "기다릴 문구"에 [sudo] 처럼 그 물음에만 나오는 글자를 적으세요. 그 물음이 나올 때만 보내고, 묻지 않으면 건너뛰며, 거부되면 멈춥니다.<br>"매번 묻기"를 체크하면 비밀값을 저장하지 않고, 실행 중 그 물음이 나왔을 때 입력받습니다.<br>"Enter 직접"을 체크한 명령은 입력만 해 두고, Enter 를 누르면 실행한 뒤 이어 갑니다. 운영 서버를 바꾸는 명령에 권합니다.<br>진행 중에 키를 누르면 남은 단계를 중단합니다.</p>
+    </div>
+    <p class="err" id="deployErr"></p>
+    <div class="actions">
+      <button type="button" id="deployCancel">취소</button>
+      <button type="submit" class="primary">저장</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="logDlg">
   <h3 id="logTitle">기록</h3>
   <p class="note">SFTP 패널에서 한 동작을 앱이 서버에 실제로 어떤 요청으로 보냈는지 보여 줍니다. 터미널에 직접 친 명령은 기록하지 않습니다. 앱을 끄면 사라지고 파일로 저장하지 않습니다.</p>
@@ -152,6 +179,7 @@
 
 <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
 <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="../src/i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

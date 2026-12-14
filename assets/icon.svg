@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- 프롬프트 기호 < 와 > 가 맞물려 SSHDeck 의 S 를 만든다. 민트색은 연결된 세션의 색이다. -->
+  <!-- 어두운 Dock 에서 묻히지 않도록 바탕은 위가 밝은 회색이고, 가장자리에 밝은 테두리를 둔다. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a505c"/>
+      <stop offset="0.55" stop-color="#262a32"/>
+      <stop offset="1" stop-color="#16181d"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5eeab5"/>
+      <stop offset="1" stop-color="#22c58b"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS 아이콘 격자: 1024 안에 824 크기의 둥근 사각형 -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="107" y="107" width="810" height="810" rx="178" fill="none" stroke="url(#rim)" stroke-width="14"/>
+  <path d="M650 286 L374 410 L650 534" fill="none" stroke="#fff" stroke-width="78" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M374 490 L650 614 L374 738" fill="none" stroke="url(#mint)" stroke-width="78" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

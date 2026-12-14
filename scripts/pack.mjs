@@ -7,17 +7,19 @@ import { flipFuses, FuseVersion, FuseV1Options } from '@electron/fuses';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [out] = await packager({
   dir: root,
-  name: 'SSHDeck',
+  name: 'SolDeck',
   platform: 'darwin',
   arch: 'arm64',
   out: path.join(root, 'dist'),
   overwrite: true,
   asar: true,
-  appBundleId: 'local.sshdeck.app',
-  ignore: [/^\/(dist|test|scripts)($|\/)/, /^\/\.(npmrc|gitignore)$/],
+  appBundleId: 'local.soldeck.app',
+  // 아이콘은 assets/icon.svg 를 고친 뒤 scripts/icon.sh 로 icon.icns 를 다시 만든다.
+  icon: path.join(root, 'assets', 'icon.icns'),
+  ignore: [/^\/(dist|test|scripts|assets)($|\/)/, /^\/\.(npmrc|gitignore)$/],
 });
 
-const appPath = path.join(out, 'SSHDeck.app');
+const appPath = path.join(out, 'SolDeck.app');
 await flipFuses(appPath, {
   version: FuseVersion.V1,
   resetAdHocDarwinSignature: true,
