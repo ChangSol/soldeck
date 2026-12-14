@@ -51,7 +51,8 @@ input, select {
 }
 input:focus, select:focus { border-color: var(--accent); }
 
-#app { display: flex; height: 100vh; }
+#app { display: flex; flex-direction: column; height: 100vh; }
+#cols { flex: 1; min-height: 0; display: flex; }
 
 /* ---------- sidebar ---------- */
 #sidebar {
@@ -96,7 +97,17 @@ input:focus, select:focus { border-color: var(--accent); }
 
 /* ---------- main ---------- */
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* 창의 제목 줄: 왼쪽 78px 은 신호등 버튼 자리이고, 빈 곳을 끌면 창이 움직인다. 버튼은 끌기에서 뺀다. 탭은 그 아래, 터미널 위에 둔다. */
+#titlebar { display: flex; align-items: center; background: #1d1e21; border-bottom: 1px solid var(--line); height: 32px; flex: none; padding: 0 8px 0 78px; -webkit-app-region: drag; }
+body.fullscreen #titlebar { padding-left: 10px; }
+#titlebar button { -webkit-app-region: no-drag; }
+#titlebar .title-space { flex: 1; }
+#titlebar button.icon-btn { padding: 2px 6px; }
 #topbar { display: flex; align-items: stretch; background: var(--panel); border-bottom: 1px solid var(--line); height: 36px; flex: none; }
+#brand { display: flex; align-items: center; gap: 6px; padding-right: 4px; flex: none; }
+.brand-logo { width: 16px; height: 16px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.brand-logo .m { stroke: #34d399; }
+.brand-name { font-weight: 700; font-size: 13px; letter-spacing: .2px; }
 #tabs { flex: 1; display: flex; min-width: 0; overflow-x: auto; }
 #tabs::-webkit-scrollbar { display: none; }
 .tab {
@@ -117,6 +128,10 @@ input:focus, select:focus { border-color: var(--accent); }
   border: 0; background: none; padding: 0 4px; color: var(--dim); font-size: 15px; line-height: 1;
 }
 .tab .x:hover, .pane-head .x:hover { color: var(--text); background: none; }
+button.icon-btn { padding: 3px 7px; }
+button.icon-btn .ic { margin: 0; width: 15px; height: 15px; vertical-align: -3px; }
+button.icon-btn.on { background: var(--panel2); border-color: var(--line); color: var(--accent); }
+#btnSidebar { margin: 0 0 0 6px; flex: none; }
 #tools { display: flex; align-items: center; gap: 6px; padding: 0 8px; border-left: 1px solid var(--line); }
 
 #body { flex: 1; min-height: 0; display: flex; }
@@ -147,6 +162,10 @@ body.dragging .pane, body.dragging #sftp { pointer-events: none; }
 .pane.active .pane-head { color: var(--text); border-bottom-color: var(--accent); }
 .pane-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-state { margin-left: auto; font-size: 11px; }
+.pane-auto { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--warn); }
+.pane-auto-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-auto.hold { color: #ffd479; font-weight: 600; }
+.pane-head .pane-auto-stop { flex: none; padding: 0 7px; font-size: 11px; line-height: 16px; color: #ffb3ad; border-color: #6b3a37; }
 .pane-head .pane-cmd { padding: 0 8px; font-size: 11px; line-height: 18px; }
 .pane-state.connecting { color: var(--warn); }
 .pane-state.closed { color: var(--danger); }
@@ -159,6 +178,11 @@ body.dragging .pane, body.dragging #sftp { pointer-events: none; }
 .sftp-head { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px 0; align-items: center; }
 .sftp-head #sftpPath { flex: 1; }
 #sftpPath { flex: 1; font-family: Menlo, monospace; font-size: 12px; }
+/* 목록을 불러오거나 터미널 위치를 물어보는 동안 보이는 진행 막대. 아주 짧게 끝나는 요청에는 깜빡이지 않게 조금 늦게 나타난다. */
+#sftpBusy { height: 2px; margin-top: 6px; overflow: hidden; opacity: 0; }
+#sftpBusy.on { opacity: 1; transition: opacity .1s .15s; }
+#sftpBusy i { display: block; width: 35%; height: 100%; background: var(--accent); animation: sftp-busy 1s linear infinite; }
+@keyframes sftp-busy { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 .sftp-target { margin-left: auto; color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sftpList { flex: 1; overflow-y: auto; margin-top: 6px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg); }
 .frow { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 10px; white-space: nowrap; cursor: default; }
@@ -219,6 +243,11 @@ dialog .err { margin: 0; color: var(--danger); min-height: 16px; font-size: 12px
 dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 dialog .actions button { padding: 5px 16px; }
 
+#tip {
+  position: fixed; z-index: 300; max-width: 360px; padding: 5px 9px; pointer-events: none;
+  background: #3a3d44; color: var(--text); border: 1px solid #555962; border-radius: 6px;
+  font-size: 12px; font-weight: 400; line-height: 1.45; white-space: pre-line; text-align: left; box-shadow: 0 6px 18px rgba(0, 0, 0, .4);
+}
 #toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 200;
   background: #3a3d44; border: 1px solid #555962; border-radius: 8px; padding: 8px 14px;
@@ -239,13 +268,51 @@ dialog #stepList:empty, dialog .step-list:empty { display: none; }
 dialog .step { display: flex; gap: 6px; align-items: center; }
 dialog .step input:not([type=checkbox]) { flex: 1; min-width: 0; }
 dialog .step input.step-send { flex: 1.6; }
+dialog .step select.step-kind { flex: none; width: 158px; padding: 5px 6px; }
+dialog #stepList .step select.step-kind { width: 92px; }
+dialog .step.secret input.step-send { border-style: dashed; }
+dialog .step-num { flex: none; width: 16px; text-align: right; color: var(--dim); font-size: 11px; }
+dialog .step-num::before { content: counter(step); }
+dialog #stepList, dialog .step-list { counter-reset: step; }
+dialog .step { counter-increment: step; }
+dialog .step-cols { display: flex; gap: 6px; font-size: 11px; color: var(--dim); padding: 0 62px 0 44px; }
+dialog .step-cols span:nth-child(1) { flex: 1.6; }
+dialog .step-cols span:nth-child(2) { flex: 1; }
+dialog .step-cols span:nth-child(3) { flex: none; width: 158px; }
+dialog .step-cols:has(+ #stepList) span:nth-child(3) { width: 92px; }
+dialog .step-cols:has(+ :empty) { display: none; }
+dialog .dlg-body { display: flex; flex-direction: column; gap: 10px; max-height: calc(88vh - 150px); overflow-y: auto; padding-right: 6px; }
+dialog .sec { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+dialog .steps-head .tokens { margin-left: auto; margin-right: 8px; display: flex; gap: 4px; align-items: center; }
+dialog .tok { font: 11px Menlo, Monaco, monospace; padding: 1px 6px; color: var(--dim); }
+dialog details.help summary { cursor: pointer; color: var(--dim); font-size: 12px; }
+dialog details.help[open] summary { margin-bottom: 4px; }
 dialog .step label.check { flex: none; white-space: nowrap; }
 dialog .step .x { flex: none; padding: 2px 7px; }
+dialog .step .step-copy .ic { margin: 0; width: 12px; height: 12px; }
+dialog .step .step-grip { flex: none; cursor: grab; color: var(--dim); letter-spacing: -3px; padding: 0 4px 0 0; user-select: none; }
+dialog .step .step-grip:hover { color: var(--text); }
+dialog .step.dragging { opacity: .45; }
+#sessionDlg { width: 480px; }
 
 .snip-head { border-top: 1px solid var(--line); }
-#snippets { max-height: 24%; overflow-y: auto; padding-bottom: 6px; flex: none; }
-#deploys { max-height: 18%; overflow-y: auto; padding-bottom: 6px; flex: none; }
-#deployDlg { width: 720px; }
+#snippetsDlg { width: 560px; }
+#snippets { max-height: 52vh; overflow-y: auto; margin: 8px 0 12px; }
+.snip-row { display: flex; align-items: center; gap: 6px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.snip-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.snip-text .label, .snip-cmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snip-cmd { font: 11px Menlo, Monaco, monospace; color: var(--dim); }
+.snip-row .x { flex: none; padding: 3px 7px; }
+.snip-row .x .ic { margin: 0; width: 12px; height: 12px; }
+#deploys { max-height: 45%; overflow-y: auto; padding-bottom: 6px; flex: none; }
+.node.task { height: auto; padding: 5px 8px 5px 12px; gap: 8px; }
+.task-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.task-text .label, .task-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-sub { font-size: 11px; color: var(--dim); }
+.task-run { flex: none; padding: 3px 7px; color: var(--ok); }
+.task-run .ic { margin: 0; fill: currentColor; stroke: none; width: 11px; height: 11px; }
+.task-run:hover:not(:disabled) { border-color: var(--ok); }
+#deployDlg { width: 780px; }
 .node.snippet { padding-left: 12px; }
 .snip-empty { padding: 2px 12px 8px; color: var(--dim); font-size: 12px; }
 

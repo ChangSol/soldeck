@@ -9,6 +9,16 @@
 </head>
 <body>
 <div id="app">
+  <div id="titlebar">
+    <div id="brand">
+      <svg class="brand-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 5.5 L8 9.5 L16.5 13.5"/><path class="m" d="M8 11 L16.5 15 L8 19"/></svg>
+      <span class="brand-name">SolDeck</span>
+    </div>
+    <button id="btnSidebar" class="icon-btn" title="왼쪽 사이드바 표시/숨기기 (Cmd+Shift+B)"></button>
+    <span class="title-space"></span>
+    <button id="btnSftp" class="icon-btn" title="SFTP 패널 표시/숨기기 (Cmd+B)"></button>
+  </div>
+  <div id="cols">
   <aside id="sidebar">
     <div class="side-head">
       <span class="side-title">세션</span>
@@ -18,12 +28,7 @@
     <input id="treeFilter" type="search" placeholder="이름 또는 호스트 검색">
     <div id="tree"></div>
     <div class="side-head snip-head">
-      <span class="side-title fold" id="snipTitle" title="눌러서 접거나 폅니다. 명령을 누르면 현재 터미널에 넣고, Enter 는 직접 눌러야 실행됩니다. 터미널 창의 &quot;명령&quot; 버튼으로도 쓸 수 있습니다.">자주 쓰는 명령</span>
-      <button id="btnNewSnippet" title="새 명령">+ 명령</button>
-    </div>
-    <div id="snippets"></div>
-    <div class="side-head snip-head">
-      <span class="side-title fold" title="누르면 파일을 골라 현재 터미널의 서버에 올리고, 저장해 둔 명령을 대상 서버마다 차례로 입력합니다. (예: jar 배포) 제목을 눌러 접거나 폅니다." id="taskTitle">작업</span>
+      <span class="side-title fold" title="누르면 파일을 골라 서버에 올리고, 저장해 둔 명령을 그 터미널에 차례로 입력합니다. (예: jar 배포) 제목을 눌러 접거나 폅니다." id="taskTitle">작업</span>
       <button id="btnNewDeploy" title="새 작업">+ 작업</button>
     </div>
     <div id="deploys"></div>
@@ -40,7 +45,6 @@
         <button id="btnSplitRow" title="좌우 분할 (Cmd+D)">좌우 분할</button>
         <button id="btnSplitCol" title="상하 분할 (Cmd+Shift+D)">상하 분할</button>
         <button id="btnBroadcast" title="현재 탭의 모든 분할 창에 같은 입력을 보냅니다 (Cmd+Shift+I)">동시 입력</button>
-        <button id="btnSftp" title="SFTP 파일 브라우저 (Cmd+B)">SFTP</button>
       </div>
     </div>
     <div id="body">
@@ -66,12 +70,14 @@
           <button id="sftpFollow" class="on" title="터미널에서 폴더를 옮기면(cd) 파일 목록도 그 폴더로 따라갑니다">터미널 따라가기</button>
           <span class="sftp-target" id="sftpTarget"></span>
         </div>
+        <div id="sftpBusy"><i></i></div>
         <div id="sftpList"></div>
         <div id="sftpJobs"></div>
         <div class="sftp-hint">Finder 에서 파일이나 폴더를 여기로 끌어다 놓으면 업로드됩니다.</div>
       </section>
     </div>
   </main>
+  </div>
 </div>
 
 <dialog id="sessionDlg">
@@ -105,8 +111,9 @@
         <span>접속 후 자동 입력</span>
         <button type="button" id="stepAdd">+ 단계</button>
       </div>
+      <div class="step-cols"><span>보낼 내용</span><span>기다릴 문구</span><span>종류</span></div>
       <div id="stepList"></div>
-      <p class="note" id="stepNote">접속하면 위에서부터 한 줄씩 입력하고 Enter 를 누릅니다. 비밀번호는 "비밀값"을 체크하세요. 서버가 입력을 요청할 때만 보내고, 거부되면 멈춥니다. 직접 키를 누르면 남은 단계는 중단됩니다.</p>
+      <p class="note" id="stepNote">접속하면 위에서부터 한 줄씩 입력하고 Enter 를 누릅니다. 비밀번호는 종류를 "비밀값"으로 고르세요. 서버가 입력을 요청할 때만 보내고, 거부되면 멈춥니다. 줄 왼쪽의 손잡이를 끌어 순서를 바꿀 수 있습니다. 직접 키를 누르면 남은 단계는 중단됩니다.</p>
     </div>
     <label class="check" title="SHA-1 기반 ssh-rsa 호스트 키와 hmac-sha1 을 허용합니다. 오래된 서버에만 켜세요."><input name="legacy" type="checkbox">구형 서버 호환 (ssh-rsa, hmac-sha1 허용)</label>
     <p class="note">세션 정보는 모두 macOS Keychain 키로 암호화해 저장합니다. 비밀번호를 비워 두면 접속할 때 묻습니다.</p>
@@ -116,6 +123,16 @@
       <button type="submit" class="primary">저장</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="snippetsDlg">
+  <h3>자주 쓰는 명령</h3>
+  <p class="note">터미널 창의 "명령" 버튼에서 고르면 그 터미널에 넣습니다. 실행은 Enter 를 직접 눌러야 합니다.</p>
+  <div id="snippets"></div>
+  <div class="actions">
+    <button type="button" id="btnNewSnippet">+ 명령</button>
+    <button type="button" id="snippetsClose" class="primary">닫기</button>
+  </div>
 </dialog>
 
 <dialog id="snippetDlg">
@@ -135,17 +152,32 @@
 <dialog id="deployDlg">
   <form id="deployForm" autocomplete="off">
     <h3 id="deployDlgTitle">작업</h3>
-    <label>이름<input name="name" placeholder="예: API 서버 배포"></label>
-    <label title="지정하면 작업을 누를 때 이 세션에 접속부터 하고 그 터미널에서 실행합니다.">실행할 세션<select name="sessionId"></select></label>
-    <label>파일을 올릴 폴더 (접속한 서버, 예: 베스천)<input name="remoteDir" spellcheck="false" placeholder="비우면 홈 폴더"></label>
-    <label>대상 서버<input name="hosts" spellcheck="false" placeholder="예: was01, was02 (여러 대면 쉼표로 구분)"></label>
-    <div class="steps">
-      <div class="steps-head">
-        <span>대상 서버마다 터미널에 입력할 내용</span>
-        <button type="button" id="deployStepAdd">+ 단계</button>
+    <div class="dlg-body">
+      <div class="row">
+        <label class="grow">이름<input name="name" placeholder="예: API 서버 배포"></label>
+        <label class="grow" title="지정하면 작업을 누를 때 이 세션에 접속부터 하고 그 터미널에서 실행합니다.">실행할 세션<select name="sessionId"></select></label>
       </div>
-      <div id="deployStepList" class="step-list"></div>
-      <p class="note">{file} 은 올라간 파일의 경로, {name} 은 파일 이름, {host} 는 대상 서버로 바뀝니다.<br>명령은 앞 명령이 끝나 셸 프롬프트($, #)가 다시 나오면 입력합니다. 프롬프트 모양이 다르면 "기다릴 문구"에 적으세요.<br>비밀번호는 "비밀값"을 체크하고 "기다릴 문구"에 [sudo] 처럼 그 물음에만 나오는 글자를 적으세요. 그 물음이 나올 때만 보내고, 묻지 않으면 건너뛰며, 거부되면 멈춥니다.<br>"매번 묻기"를 체크하면 비밀값을 저장하지 않고, 실행 중 그 물음이 나왔을 때 입력받습니다.<br>"Enter 직접"을 체크한 명령은 입력만 해 두고, Enter 를 누르면 실행한 뒤 이어 갑니다. 운영 서버를 바꾸는 명령에 권합니다.<br>진행 중에 키를 누르면 남은 단계를 중단합니다.</p>
+      <div class="sec">
+        <label class="check" title="켜면 작업을 누를 때 파일을 골라 접속한 서버에 먼저 올립니다. 끄면 파일 없이 명령만 차례로 입력합니다."><input name="upload" type="checkbox" checked>내 Mac 의 파일 올리기</label>
+        <label id="deployDirRow">파일을 올릴 폴더 (접속한 서버, 예: 베스천)<input name="remoteDir" spellcheck="false" placeholder="비우면 홈 폴더"></label>
+      </div>
+      <div class="sec">
+        <label>반복할 서버 ({host})<input name="hosts" spellcheck="false" placeholder="예: was01, was02 (비우면 한 번만 실행)"></label>
+        <p class="note">여기에 적은 이름마다 아래 단계를 처음부터 끝까지 한 번씩 되풀이하고, 명령의 {host} 자리에 그 이름을 넣습니다. 앱이 이 서버에 직접 접속하지는 않습니다. 서버가 한 대면 비워 두고 명령에 이름을 직접 적어도 됩니다.</p>
+      </div>
+      <div class="steps sec">
+        <div class="steps-head">
+          <span>터미널에 입력할 내용 (반복할 서버마다 한 번씩)</span>
+          <span class="tokens" title="누르면 지금 고른 줄의 보낼 내용에 넣습니다"><button type="button" class="tok" data-tok="{file}">{file}</button><button type="button" class="tok" data-tok="{name}">{name}</button><button type="button" class="tok" data-tok="{host}">{host}</button></span>
+          <button type="button" id="deployStepAdd">+ 단계</button>
+        </div>
+        <div class="step-cols"><span>보낼 내용</span><span>기다릴 문구</span><span>종류</span></div>
+        <div id="deployStepList" class="step-list"></div>
+        <details class="help">
+          <summary>도움말</summary>
+          <p class="note">{file} 은 올라간 파일의 경로, {name} 은 파일 이름, {host} 는 반복할 서버 이름으로 바뀝니다.<br>명령은 앞 명령이 끝나 셸 프롬프트($, #)가 다시 나오면 입력합니다. 프롬프트 모양이 다르면 "기다릴 문구"에 적으세요.<br>비밀번호는 종류를 "비밀값"으로 고르고 "기다릴 문구"에 [sudo] 처럼 그 물음에만 나오는 글자를 적으세요. 그 물음이 나올 때만 보내고, 묻지 않으면 건너뛰며, 거부되면 멈춥니다.<br>"비밀값 (매번 묻기)"는 값을 저장하지 않고, 실행 중 그 물음이 나왔을 때 입력받습니다.<br>"명령 (Enter 는 직접)"은 입력만 해 두고, Enter 를 누르면 실행한 뒤 이어 갑니다. 운영 서버를 바꾸는 명령에 권합니다.<br>줄 왼쪽의 손잡이를 끌어 순서를 바꾸고, 오른쪽 버튼으로 복사하거나 지웁니다.<br>진행 중에 키를 누르면 남은 단계를 중단합니다.</p>
+        </details>
+      </div>
     </div>
     <p class="err" id="deployErr"></p>
     <div class="actions">
@@ -157,7 +189,7 @@
 
 <dialog id="logDlg">
   <h3 id="logTitle">기록</h3>
-  <p class="note">SFTP 패널에서 한 동작을 앱이 서버에 실제로 어떤 요청으로 보냈는지 보여 줍니다. 터미널에 직접 친 명령은 기록하지 않습니다. 앱을 끄면 사라지고 파일로 저장하지 않습니다.</p>
+  <p class="note" id="logNote"></p>
   <pre id="logBody"></pre>
   <div class="actions">
     <button type="button" id="logClear">지우기</button>

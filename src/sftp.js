@@ -161,9 +161,23 @@ async function put(paneId, localPath, remoteDir, notify) {
     const s = await sftpOf(paneId);
     const st = await fsp.stat(localPath);
     if (!st.isFile()) throw new Error(tr`파일만 올릴 수 있습니다 (폴더는 안 됩니다)`);
-    const dir = await call(s, 'realpath', remoteDir || '.');
+    // SFTP 는 ~ 를 모른다. ~ 와 ~/... 는 홈 폴더 기준으로 바꾸고, 올리기 전에 폴더가 실제로 있는지 본다
+    // (없는 폴더에 올리면 서버가 "No such file" 이라고만 답해 무엇이 없는지 알 수 없다).
+    const want = remoteDir || '.';
+    const rel = want === '~' ? '.' : want.startsWith('~/') ? want.slice(2) || '.' : want;
+    let dir;
+    try {
+      dir = await call(s, 'realpath', rel);
+      if (!(await call(s, 'stat', dir)).isDirectory()) throw new Error('not a directory');
+    } catch {
+      throw new Error(tr`올릴 폴더가 서버에 없습니다: ${want} (접속한 서버에 먼저 만들거나, 작업 편집에서 폴더를 고치세요)`);
+    }
     const remote = posix.join(dir, path.basename(localPath));
-    await upFile(s, localPath, remote, st.size, job);
+    try {
+      await upFile(s, localPath, remote, st.size, job);
+    } catch (e) {
+      throw new Error(tr`파일을 올리지 못했습니다 (${remote}): ${e.message}`);
+    }
     job.finish();
     return remote;
   } catch (e) {

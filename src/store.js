@@ -31,6 +31,7 @@ function normalize(d) {
   if (!Array.isArray(d.snippets)) d.snippets = DEFAULT_SNIPPETS.map((s) => ({ id: crypto.randomUUID(), ...s }));
   if (!Array.isArray(d.deploys)) d.deploys = [];
   d.settings ||= {};
+  if (!Array.isArray(d.runs)) d.runs = [];
   return d;
 }
 
@@ -101,12 +102,15 @@ function normSteps(input, prev, deploy = false) {
   const out = [];
   for (const raw of input) {
     const old = prev?.steps?.find((p) => p.id === raw?.id);
+    // 편집 창에서 복사한 단계: 저장된 비밀값은 화면에 없으므로, 원본 단계의 암호문을 그대로 이어받는다.
+    const src = prev?.steps?.find((p) => p.id === raw?.copyOf);
     const send = String(raw?.send ?? '').replace(/[\r\n]+/g, '').slice(0, 2000);
     const step = { id: old ? old.id : crypto.randomUUID(), wait: str(raw?.wait, 200), send: '', masked: !!raw?.masked };
     if (step.masked) {
       if (deploy && raw?.ask) step.ask = true;
       else if (send) step.enc = enc(send);
       else if (old?.masked && old.enc) step.enc = old.enc;
+      else if (src?.masked && src.enc) step.enc = src.enc;
       else throw new Error(tr`비밀값 단계에 보낼 값을 입력하세요`);
     } else {
       if (!step.wait && !send) continue;
@@ -275,31 +279,57 @@ function saveDeploy(input) {
   const d = load();
   const prev = d.deploys.find((x) => x.id === input?.id);
   const hosts = [...new Set(String(input?.hosts ?? '').split(/[\s,]+/).filter(Boolean))];
-  if (hosts.length > MAX_HOSTS) throw new Error(tr`대상 서버는 ${MAX_HOSTS}대까지 넣을 수 있습니다`);
+  if (hosts.length > MAX_HOSTS) throw new Error(tr`반복할 서버는 ${MAX_HOSTS}대까지 넣을 수 있습니다`);
   const bad = hosts.find((x) => x.length > 255 || !HOST.test(x));
-  if (bad) throw new Error(tr`대상 서버 이름에 쓸 수 없는 글자가 있습니다: ${bad.slice(0, 40)}`);
+  if (bad) throw new Error(tr`반복할 서버 이름에 쓸 수 없는 글자가 있습니다: ${bad.slice(0, 40)}`);
   const remoteDir = str(input?.remoteDir, 1024);
   if (CONTROL.test(remoteDir)) throw new Error(tr`올릴 폴더 경로에 제어 문자가 들어 있습니다`);
   const steps = normSteps(input?.steps, prev, true);
   if (!steps.length) throw new Error(tr`입력할 단계를 하나 이상 넣으세요`);
   // 문구 없이 콜론으로 끝나는 줄마다 보내면, 배포 스크립트의 다른 물음에 비밀번호가 들어가 화면과 로그에 남을 수 있다.
   if (steps.some((st) => st.masked && !st.wait)) throw new Error(tr`비밀값 단계에는 "기다릴 문구"를 적으세요 (예: [sudo]). 그 문구가 나온 물음에만 보냅니다`);
-  if (!hosts.length && steps.some((st) => `${st.wait}${st.send}`.includes('{host}'))) throw new Error(tr`{host} 를 쓰려면 대상 서버를 적으세요`);
+  // 파일을 올리지 않는 작업 (명령만 차례로 입력). 따로 끄지 않으면 올린다.
+  const upload = input?.upload !== false;
+  if (!upload && steps.some((st) => /\{(file|name)\}/.test(`${st.wait}${st.send}`))) throw new Error(tr`{file}, {name} 을 쓰려면 "내 Mac 의 파일 올리기"를 켜세요`);
+  if (!hosts.length && steps.some((st) => `${st.wait}${st.send}`.includes('{host}'))) throw new Error(tr`{host} 를 쓰려면 "반복할 서버"를 적으세요`);
   // 실행할 세션 (선택). 지정하면 작업을 누를 때 그 세션에 접속부터 한다.
   // 접속 후 자동 입력으로 터미널이 다른 서버로 넘어가는 세션은 받지 않는다 (파일은 처음 서버에, 명령은 넘어간 서버에 들어가 어긋난다).
   const session = input?.sessionId ? getSession(input.sessionId) : null;
   if (input?.sessionId && !session) throw new Error(tr`작업에 지정한 세션을 찾을 수 없습니다`);
   if (session?.steps?.length) throw new Error(tr`"접속 후 자동 입력"이 있는 세션은 작업에 지정할 수 없습니다. 터미널이 다른 서버로 넘어가면 파일과 명령이 어긋납니다`);
-  const dp = { id: prev ? prev.id : crypto.randomUUID(), name: str(input?.name, 60) || tr`작업`, sessionId: session ? session.id : null, remoteDir, hosts, steps, lastFile: prev?.lastFile || '' };
+  const dp = { id: prev ? prev.id : crypto.randomUUID(), name: str(input?.name, 60) || tr`작업`, sessionId: session ? session.id : null, upload, remoteDir, hosts, steps, lastFile: prev?.lastFile || '' };
   if (prev) d.deploys[d.deploys.indexOf(prev)] = dp;
   else if (d.deploys.length >= MAX_DEPLOYS) throw new Error(tr`작업은 ${MAX_DEPLOYS}개까지 저장할 수 있습니다`);
   else d.deploys.push(dp);
   save();
 }
 
+// ---- 작업 실행 기록 ----
+// 언제 어떤 작업을 돌렸고 어떻게 끝났는지를 남긴다 (다른 데이터와 같이 암호화해 저장). 명령의 출력이나 비밀값은 남기지 않는다.
+const MAX_RUNS = 300;
+const RESULTS = ['done', 'stopped', 'rejected', 'timeout', 'error', 'upload'];
+function addDeployRun(run) {
+  const d = load();
+  d.runs.push({
+    id: String(run.id), name: str(run.name, 60), at: Number(run.at) || Date.now(), ms: Math.max(0, Number(run.ms) || 0),
+    file: str(run.file, 255), hosts: (run.hosts || []).map((x) => str(x, 255)).slice(0, MAX_HOSTS),
+    result: RESULTS.includes(run.result) ? run.result : 'error', step: Number(run.step) || 0, total: Number(run.total) || 0,
+    error: str(run.error, 300),
+  });
+  if (d.runs.length > MAX_RUNS) d.runs.splice(0, d.runs.length - MAX_RUNS);
+  save();
+}
+const getDeployRuns = (id) => load().runs.filter((r) => r.id === id);
+function clearDeployRuns(id) {
+  const d = load();
+  d.runs = d.runs.filter((r) => r.id !== id);
+  save();
+}
+
 function deleteDeploy(id) {
   const d = load();
   d.deploys = d.deploys.filter((x) => x.id !== id);
+  d.runs = d.runs.filter((r) => r.id !== id);
   save();
 }
 
@@ -329,5 +359,5 @@ function setKnownHost(id, fp) {
 module.exports = {
   load, resetWithBackup, publicState, getSession, getSecret, getLoginSteps, saveSession, duplicateSession, deleteSession,
   addFolder, deleteFolder, saveSnippet, deleteSnippet, getSnippet, getKnownHost, setKnownHost,
-  saveDeploy, deleteDeploy, getDeploy, getDeploySteps, setDeployFile, getLang, setLang,
+  saveDeploy, deleteDeploy, getDeploy, getDeploySteps, setDeployFile, getLang, setLang, addDeployRun, getDeployRuns, clearDeployRuns,
 };

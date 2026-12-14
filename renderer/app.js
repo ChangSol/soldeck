@@ -23,6 +23,8 @@ const ICONS = {
   folder: 'M2 4.5h4l1.5 1.5H14v6.5H2z',
   newFolder: 'M2 4.5h4l1.5 1.5H14v6.5H2zM8 8v3M6.5 9.5h3',
   terminal: 'M2 3h12v10H2zM4.5 6l2 2-2 2M8 10.5h3',
+  sideLeft: 'M2 3h12v10H2zM6 3v10M3.5 5.5h1M3.5 7.5h1',
+  sideRight: 'M2 3h12v10H2zM10 3v10M11.5 5.5h1M11.5 7.5h1',
   splitRow: 'M2 3h12v10H2zM8 3v10',
   splitCol: 'M2 3h12v10H2zM2 8h12',
   broadcast: 'M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM4.8 11.2a4.5 4.5 0 0 1 0-6.4M11.2 4.8a4.5 4.5 0 0 1 0 6.4M2.7 13.3a7.5 7.5 0 0 1 0-10.6M13.3 2.7a7.5 7.5 0 0 1 0 10.6',
@@ -80,6 +82,46 @@ function toast(text, isError = false) {
 }
 const fail = (e) => toast(errMsg(e), true);
 
+// ---------- 툴팁 ----------
+// 기본 툴팁(title)은 뜨는 데 1.5초쯤 걸리고 조절할 수 없어서 직접 띄운다.
+// 마우스를 올린 요소의 title 은 data-tip 으로 옮겨, 기본 툴팁이 뒤늦게 겹쳐 뜨지 않게 한다.
+const TIP_DELAY = 350;
+const tipEl = h('div', { id: 'tip', hidden: true });
+document.body.append(tipEl);
+let tipTimer = 0;
+let tipFor = null;
+function hideTip() {
+  clearTimeout(tipTimer);
+  tipFor = null;
+  tipEl.hidden = true;
+}
+document.addEventListener('mouseover', (e) => {
+  const el = e.target.closest?.('[title], [data-tip]');
+  if (el?.hasAttribute('title')) {
+    el.dataset.tip = el.getAttribute('title');
+    el.removeAttribute('title');
+  }
+  if (el === tipFor) return;
+  hideTip();
+  if (!el?.dataset.tip) return;
+  tipFor = el;
+  tipTimer = setTimeout(() => {
+    if (!el.isConnected || tipFor !== el) return;
+    // 대화상자는 다른 것 위에 따로 그려지므로, 그 안의 요소라면 툴팁도 대화상자 안에 넣어야 보인다.
+    (el.closest('dialog') || document.body).append(tipEl);
+    tipEl.textContent = el.dataset.tip;
+    tipEl.hidden = false;
+    const r = el.getBoundingClientRect();
+    const t = tipEl.getBoundingClientRect();
+    const top = r.bottom + 8 + t.height > innerHeight - 6 ? r.top - t.height - 8 : r.bottom + 8;
+    tipEl.style.left = `${Math.max(6, Math.min(r.left + r.width / 2 - t.width / 2, innerWidth - t.width - 6))}px`;
+    tipEl.style.top = `${Math.max(6, top)}px`;
+  }, TIP_DELAY);
+});
+for (const type of ['mousedown', 'keydown', 'wheel', 'dragstart']) document.addEventListener(type, hideTip, true);
+document.addEventListener('mouseleave', hideTip);
+window.addEventListener('blur', hideTip);
+
 let idSeq = 0;
 const newId = () => `${Date.now().toString(36)}-${(idSeq++).toString(36)}`;
 
@@ -94,7 +136,7 @@ const setPref = (key, value) => {
 // ---------- state ----------
 const S = {
   sessions: [], folders: [], snippets: [], deploys: [], tabs: [], activeTab: null, panes: new Map(),
-  collapsed: new Set(), filter: '', sftpOpen: false, follow: pref('follow', true) !== false,
+  collapsed: new Set(), filter: '', sftpOpen: false, sideOpen: true, follow: pref('follow', true) !== false,
   fontSize: 13,
 };
 const FONT_SIZE = { min: 9, max: 24, base: 13 };
@@ -174,7 +216,7 @@ function menu(e, items) {
   m.style.left = `${Math.max(4, Math.min(e.clientX, innerWidth - r.width - 4))}px`;
   m.style.top = `${Math.max(4, Math.min(e.clientY, innerHeight - r.height - 4))}px`;
 }
-document.addEventListener('mousedown', (e) => { if (!e.target.closest('.ctx')) closeMenu(); }, true);
+document.addEventListener('mousedown', (e) => { if (!e.target.closest?.('.ctx')) closeMenu(); }, true);
 window.addEventListener('blur', closeMenu);
 
 // ---------- text prompt dialog (로컬 입력과 메인 프로세스 요청이 함께 쓴다) ----------
@@ -198,6 +240,7 @@ function askText({ title, value = '', secret = false }) {
   return p;
 }
 api.on('ui:error', (text) => toast(text, true));
+api.on('ui:fullscreen', (on) => document.body.classList.toggle('fullscreen', !!on));
 api.on('ui:prompt', async ({ id, text, secret }) => {
   api.promptReply(id, await askText({ title: text, secret }));
 });
@@ -273,19 +316,16 @@ async function newFolder(parent = '') {
 }
 
 // ---------- 자주 쓰는 명령 ----------
+// 명령은 터미널 창의 "명령" 버튼에서 고른다. 고치거나 지우는 일은 "명령 관리" 창에서 한다.
 function renderSnippets() {
-  const nodes = S.snippets.map((sn) => h('div', {
-    class: 'node snippet', title: sn.command,
-    onclick: () => runSnippet(sn),
-    oncontextmenu: (e) => menu(e, [
-      { label: tr`터미널에 넣기`, icon: 'bolt', hot: 'Enter', run: () => runSnippet(sn) },
-      '-',
-      { label: tr`편집`, icon: 'edit', hot: 'E', run: () => editSnippet(sn) },
-      { label: tr`삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteSnippet(sn.id).then(applyState, fail) },
-    ]),
-  }, h('span', { class: 'label' }, sn.name)));
-  $('#snippets').replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'snip-empty' }, tr`"+ 명령"으로 자주 쓰는 명령을 저장하세요.`)]));
+  const rows = S.snippets.map((sn) => h('div', { class: 'snip-row', title: sn.command },
+    h('div', { class: 'snip-text' }, h('span', { class: 'label' }, sn.name), h('span', { class: 'snip-cmd' }, sn.command)),
+    h('button', { type: 'button', class: 'x', title: tr`편집`, onclick: () => editSnippet(sn) }, icon('edit')),
+    h('button', { type: 'button', class: 'x', title: tr`삭제`, onclick: () => api.store.deleteSnippet(sn.id).then(applyState, fail) }, icon('trash'))));
+  $('#snippets').replaceChildren(...(rows.length ? rows : [h('div', { class: 'snip-empty' }, tr`"+ 명령"으로 자주 쓰는 명령을 저장하세요.`)]));
 }
+$('#snippetsClose').onclick = () => $('#snippetsDlg').close();
+$('#snippetsDlg').addEventListener('close', () => focusActive());
 
 const shellQuote = (p) => (/^[\w./@:+-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 
@@ -343,16 +383,25 @@ $('#snippetForm').addEventListener('submit', async (e) => {
 
 // ---------- 작업 (파일 올리고 명령 실행) ----------
 function renderDeploys() {
-  const nodes = S.deploys.map((dp) => h('div', {
-    class: 'node snippet', title: `${sessionById(dp.sessionId) ? tr`세션: ${sessionById(dp.sessionId).name}\n` : ''}${dp.hosts.length ? tr`대상: ${dp.hosts.join(', ')}\n` : ''}${dp.steps.map((st) => (st.masked ? tr`(비밀값)` : st.send)).join('\n')}`,
-    onclick: () => runDeploy(dp),
-    oncontextmenu: (e) => menu(e, [
-      { label: tr`현재 터미널에서 실행`, icon: 'task', hot: 'Enter', run: () => runDeploy(dp) },
-      '-',
-      { label: tr`편집`, icon: 'edit', hot: 'E', run: () => editDeploy(dp) },
-      { label: tr`삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteDeploy(dp.id).then(applyState, fail) },
-    ]),
-  }, h('span', { class: 'label' }, dp.name), dp.hosts.length > 0 && h('span', { class: 'sub' }, dp.hosts.length === 1 ? dp.hosts[0] : tr`${dp.hosts.length}대`)));
+  // 이름은 한 줄을 다 쓰고, 그 아래에 어디서 무엇에 대해 도는지를 작게 적는다. 실행은 오른쪽 버튼으로만 한다 (줄을 누르면 편집).
+  const nodes = S.deploys.map((dp) => {
+    const session = sessionById(dp.sessionId);
+    const where = [session ? session.name : tr`현재 터미널`, dp.hosts.length === 1 ? dp.hosts[0] : dp.hosts.length > 1 ? tr`${dp.hosts.length}대` : ''].filter(Boolean).join(' · ');
+    return h('div', {
+      class: 'node task',
+      title: `${dp.name}\n${session ? tr`세션: ${session.name}\n` : ''}${dp.hosts.length ? tr`반복할 서버: ${dp.hosts.join(', ')}\n` : ''}${dp.steps.map((st) => (st.masked ? tr`(비밀값)` : st.send)).join('\n')}`,
+      onclick: () => editDeploy(dp),
+      oncontextmenu: (e) => menu(e, [
+        { label: tr`실행`, icon: 'play', hot: 'Enter', run: () => runDeploy(dp) },
+        '-',
+        { label: tr`편집`, icon: 'edit', hot: 'E', run: () => editDeploy(dp) },
+        { label: tr`실행 기록`, icon: 'list', hot: 'L', run: () => showRuns(dp) },
+        { label: tr`삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteDeploy(dp.id).then(applyState, fail) },
+      ]),
+    },
+    h('div', { class: 'task-text' }, h('span', { class: 'label' }, dp.name), h('span', { class: 'task-sub' }, where)),
+    h('button', { class: 'task-run', title: tr`실행`, onclick: (e) => { e.stopPropagation(); runDeploy(dp); } }, icon('play')));
+  });
   $('#deploys').replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'snip-empty' }, tr`"+ 작업"으로 파일 올리기부터 명령 실행까지 한 번에 할 작업을 만드세요. (예: jar 배포)`)]));
 }
 
@@ -389,6 +438,8 @@ function editDeploy(dp) {
     ...S.sessions.filter((x) => !x.steps?.length || x.id === dp?.sessionId).map((x) => h('option', { value: x.id }, `${x.folder ? `${x.folder}/` : ''}${x.name}  (${x.host})`)),
   );
   form.elements.sessionId.value = dp?.sessionId || '';
+  form.elements.upload.checked = dp?.upload !== false;
+  syncUpload();
   form.elements.remoteDir.value = dp?.remoteDir || '';
   form.elements.hosts.value = (dp?.hosts || []).join(', ');
   // 새 작업은 흔한 흐름을 예시로 채워 둔다 (파일 복사 -> 대상 서버 접속 -> 배포 스크립트 -> 돌아오기).
@@ -404,6 +455,26 @@ function editDeploy(dp) {
   form.elements.name.focus();
 }
 $('#btnNewDeploy').onclick = () => editDeploy(null);
+// 파일을 올리지 않는 작업은 올릴 폴더와 {file}, {name} 을 쓸 수 없다.
+function syncUpload() {
+  const on = $('#deployForm').elements.upload.checked;
+  $('#deployDirRow').hidden = !on;
+  for (const b of document.querySelectorAll('#deployDlg .tok')) b.disabled = !on && b.dataset.tok !== '{host}';
+}
+$('#deployForm').elements.upload.addEventListener('change', syncUpload);
+// {file} 같은 조각 버튼: 마지막으로 고른 줄의 "보낼 내용"에서 커서 자리에 넣는다.
+let lastSend = null;
+$('#deployStepList').addEventListener('focusin', (e) => { if (e.target.classList.contains('step-send')) lastSend = e.target; });
+for (const b of document.querySelectorAll('#deployDlg .tok')) {
+  b.addEventListener('click', () => {
+    const target = lastSend?.isConnected && !lastSend.disabled && lastSend.type === 'text'
+      ? lastSend : [...document.querySelectorAll('#deployStepList .step-send')].find((x) => x.type === 'text' && !x.disabled);
+    if (!target) return;
+    const at = target.selectionStart ?? target.value.length;
+    target.setRangeText(b.dataset.tok, at, target.selectionEnd ?? at, 'end');
+    target.focus();
+  });
+}
 $('#deployCancel').onclick = () => $('#deployDlg').close();
 $('#deployDlg').addEventListener('close', () => focusActive());
 $('#deployStepAdd').onclick = () => {
@@ -415,7 +486,7 @@ $('#deployForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
   try {
-    applyState(await api.store.saveDeploy({ id: editingDeploy, name: f.name.value, sessionId: f.sessionId.value, remoteDir: f.remoteDir.value, hosts: f.hosts.value, steps: readSteps('#deployStepList') }));
+    applyState(await api.store.saveDeploy({ id: editingDeploy, name: f.name.value, sessionId: f.sessionId.value, upload: f.upload.checked, remoteDir: f.remoteDir.value, hosts: f.hosts.value, steps: readSteps('#deployStepList') }));
     $('#deployDlg').close();
   } catch (err) {
     $('#deployErr').textContent = errMsg(err);
@@ -429,7 +500,7 @@ function paneMenu(e) {
   if (items.length && S.deploys.length) items.push('-');
   items.push(...S.deploys.map((dp) => ({ label: tr`작업: ${dp.name}`, icon: 'task', run: () => runDeploy(dp) })));
   if (items.length) items.push('-');
-  items.push({ label: tr`새 명령...`, icon: 'plus', hot: 'N', run: () => editSnippet(null) }, { label: tr`새 작업...`, icon: 'plus', hot: 'T', run: () => editDeploy(null) });
+  items.push({ label: tr`명령 관리...`, icon: 'edit', hot: 'G', run: () => $('#snippetsDlg').showModal() }, { label: tr`새 명령...`, icon: 'plus', hot: 'N', run: () => editSnippet(null) }, { label: tr`새 작업...`, icon: 'plus', hot: 'T', run: () => editDeploy(null) });
   menu(e, items);
 }
 
@@ -445,7 +516,6 @@ function foldable(title, body, key) {
   title.addEventListener('click', () => { open = !open; setPref(key, open); apply(); });
   apply();
 }
-foldable($('#snipTitle'), $('#snippets'), 'snipOpen');
 foldable($('#taskTitle'), $('#deploys'), 'taskOpen');
 
 // ---------- session dialog ----------
@@ -469,52 +539,84 @@ function editSession(s, defaults = {}) {
   );
   form.elements.jumpId.value = v.jumpId || '';
   form.elements.legacy.checked = !!v.legacy;
-  $('#stepList').replaceChildren(...(v.steps || []).map(stepRow));
+  $('#stepList').replaceChildren(...(v.steps || []).map((st) => stepRow(st)));
   syncAuthFields();
   $('#sessionDlg').showModal();
   form.elements[s ? 'name' : 'host'].focus();
 }
 // 자동 입력 단계 한 줄. 저장된 비밀값은 화면으로 오지 않으므로, 비워 두면 기존 값을 유지한다.
-function stepRow(step = {}, withHold = false) {
+let draggingStep = null;
+// 자동 입력 단계 한 줄. 저장된 비밀값은 화면으로 오지 않으므로, 비워 두면 기존 값을 유지한다.
+// 종류: cmd(명령), hold(명령, Enter 는 직접), secret(비밀값 저장), ask(비밀값 매번 묻기). hold 와 ask 는 작업에서만 쓴다.
+function stepRow(step = {}, forTask = false) {
   const wait = h('input', { class: 'step-wait', placeholder: tr`기다릴 문구 (선택)`, spellcheck: 'false', title: tr`적으면 화면 마지막 줄에 이 문구가 나올 때만 보냅니다. 비우면 알아서 때를 맞춥니다.` });
   const send = h('input', { class: 'step-send', spellcheck: 'false' });
-  const masked = h('input', { class: 'step-masked', type: 'checkbox' });
-  const hold = h('input', { class: 'step-hold', type: 'checkbox' });
-  const ask = h('input', { class: 'step-ask', type: 'checkbox' });
+  const kind = h('select', { class: 'step-kind', title: tr`명령은 그대로 입력하고 Enter 를 누릅니다. 비밀값은 암호화해 저장하고 서버가 물을 때만 보냅니다.` },
+    h('option', { value: 'cmd' }, tr`명령`),
+    forTask && h('option', { value: 'hold' }, tr`명령 (Enter 는 직접)`),
+    h('option', { value: 'secret' }, forTask ? tr`비밀값 (저장)` : tr`비밀값`),
+    forTask && h('option', { value: 'ask' }, tr`비밀값 (매번 묻기)`));
+  kind.value = step.masked ? (step.ask && forTask ? 'ask' : 'secret') : (step.hold && forTask ? 'hold' : 'cmd');
+  const isSecret = () => kind.value === 'secret' || kind.value === 'ask';
+  const saved = () => !!(step.masked && step.hasValue);
+  // 복사: 지금 칸에 적힌 내용 그대로 바로 아래에 한 줄을 더 만든다. 저장된 비밀값은 원본의 것을 이어받는다 (data-copy-of).
+  const copy = () => {
+    const keep = kind.value === 'secret' && !send.value && saved();
+    const dup = stepRow({ wait: wait.value, send: send.value, masked: isSecret(), hold: kind.value === 'hold', ask: kind.value === 'ask', hasValue: keep }, forTask);
+    if (keep) dup.dataset.copyOf = step.id || row.dataset.copyOf || '';
+    if (kind.value === 'secret') $('.step-send', dup).value = send.value;
+    row.after(dup);
+  };
+  // 끌어서 순서 바꾸기: 왼쪽 손잡이를 잡고 끌면, 지나가는 줄의 위나 아래로 바로 옮겨진다.
+  const grip = h('span', { class: 'step-grip', draggable: 'true', title: tr`끌어서 순서 바꾸기` }, '⋮⋮');
+  grip.addEventListener('dragstart', (e) => {
+    draggingStep = row;
+    row.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', '');
+    e.dataTransfer.setDragImage(row, 12, 12);
+  });
+  grip.addEventListener('dragend', () => { draggingStep = null; row.classList.remove('dragging'); });
   const row = h('div', { class: 'step', 'data-id': step.id },
-    send, wait, h('label', { class: 'check', title: tr`비밀번호처럼 숨길 값. 암호화해 저장하고, 서버가 입력을 요청할 때만 보냅니다.` }, masked, tr`비밀값`),
-    withHold && h('label', { class: 'check', title: tr`비밀값을 저장하지 않습니다. 실행 중 서버가 물으면 그때 입력받아 보내고, 그 실행이 끝나면 잊습니다.` }, ask, tr`매번 묻기`),
-    withHold && h('label', { class: 'check', title: tr`입력만 해 두고 멈춥니다. 확인한 뒤 Enter 를 누르면 실행하고 다음 단계로 이어 갑니다.` }, hold, tr`Enter 직접`),
+    grip, h('span', { class: 'step-num' }), send, wait, kind,
+    h('button', { type: 'button', class: 'x step-copy', title: tr`단계 복사`, onclick: copy }, icon('copy')),
     h('button', { type: 'button', class: 'x', title: tr`단계 삭제`, onclick: () => row.remove() }, '×'));
+  row.addEventListener('dragover', (e) => {
+    if (!draggingStep || draggingStep.parentElement !== row.parentElement) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    if (draggingStep === row) return;
+    const r = row.getBoundingClientRect();
+    if (e.clientY < r.top + r.height / 2) row.before(draggingStep);
+    else row.after(draggingStep);
+  });
   const sync = () => {
-    send.type = masked.checked ? 'password' : 'text';
-    hold.disabled = masked.checked;
-    if (masked.checked) hold.checked = false;
-    ask.disabled = !masked.checked;
-    if (!masked.checked) ask.checked = false;
-    send.disabled = ask.checked;
-    if (ask.checked) send.value = '';
-    send.placeholder = ask.checked ? tr`저장하지 않음 (실행할 때 묻습니다)`
-      : masked.checked ? (step.masked && step.hasValue ? tr`저장됨 (바꿀 때만 입력)` : tr`비밀번호`) : tr`보낼 내용 (예: sudo su -)`;
+    send.type = isSecret() ? 'password' : 'text';
+    send.disabled = kind.value === 'ask';
+    if (kind.value === 'ask') send.value = '';
+    send.placeholder = kind.value === 'ask' ? tr`저장하지 않음 (실행할 때 묻습니다)`
+      : kind.value === 'secret' ? (saved() ? tr`저장됨 (바꿀 때만 입력)` : tr`비밀번호`) : tr`보낼 내용 (예: sudo su -)`;
+    row.classList.toggle('secret', isSecret());
   };
   wait.value = step.wait || '';
   send.value = step.masked ? '' : step.send || '';
-  masked.checked = !!step.masked;
-  hold.checked = !!step.hold;
-  ask.checked = !!step.ask;
-  ask.addEventListener('change', sync);
-  masked.addEventListener('change', sync);
+  kind.addEventListener('change', sync);
   sync();
   return row;
 }
-const readSteps = (list) => [...document.querySelectorAll(`${list} .step`)].map((row) => ({
-  id: row.dataset.id,
-  wait: $('.step-wait', row).value,
-  send: $('.step-send', row).value,
-  masked: $('.step-masked', row).checked,
-  hold: !!$('.step-hold', row)?.checked,
-  ask: !!$('.step-ask', row)?.checked,
-}));
+const readSteps = (list) => [...document.querySelectorAll(`${list} .step`)].map((row) => {
+  const kind = $('.step-kind', row).value;
+  return {
+    id: row.dataset.id,
+    copyOf: row.dataset.copyOf,
+    wait: $('.step-wait', row).value,
+    send: $('.step-send', row).value,
+    masked: kind === 'secret' || kind === 'ask',
+    hold: kind === 'hold',
+    ask: kind === 'ask',
+  };
+});
 $('#stepAdd').onclick = () => {
   const row = stepRow();
   $('#stepList').append(row);
@@ -573,6 +675,10 @@ function createPane(sessionId) {
   const id = newId();
   const termEl = h('div', { class: 'term', oncontextmenu: (e) => termMenu(e) });
   const stateEl = h('span', { class: 'pane-state' });
+  // 자동 입력이나 작업이 도는 동안: 몇 번째 단계인지와 중단 버튼
+  const autoEl = h('span', { class: 'pane-auto', hidden: true },
+    h('span', { class: 'pane-auto-text' }),
+    h('button', { class: 'pane-auto-stop', title: tr`남은 단계를 중단합니다`, onmousedown: (e) => e.stopPropagation(), onclick: () => { api.ssh.autoStop(id); focusActive(); } }, tr`중단`));
   // 터미널 우클릭 메뉴. 같은 동작의 단축키를 옆에 보여 준다.
   const termMenu = (e) => {
     setActivePane(id);
@@ -594,6 +700,7 @@ function createPane(sessionId) {
   const el = h('div', { class: 'pane', onmousedown: () => setActivePane(id) },
     h('div', { class: 'pane-head' },
       h('span', { class: 'pane-title' }, `${s.name}  -  ${s.user}@${s.host}`),
+      autoEl,
       stateEl,
       h('button', { class: 'pane-cmd', title: tr`자주 쓰는 명령과 작업을 이 터미널에 넣습니다`, onmousedown: (e) => e.stopPropagation(), onclick: (e) => { setActivePane(id); paneMenu(e); } }, icon('bolt'), h('span', { class: 'lbl' }, tr`명령`)),
       h('button', { class: 'x', title: tr`닫기 (Cmd+W)`, onmousedown: (e) => e.stopPropagation(), onclick: () => closePane(id) }, '×')),
@@ -609,7 +716,7 @@ function createPane(sessionId) {
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  const pane = { id, sessionId, name: s.name, el, termEl, stateEl, term, fit, state: 'new', opened: false, cwd: '', termCwd: '', cwdTimer: 0, copyTimer: 0, log: [], tab: null, raf: 0, waiters: [] };
+  const pane = { id, sessionId, name: s.name, el, termEl, stateEl, autoEl, term, fit, state: 'new', opened: false, cwd: '', termCwd: '', cwdTimer: 0, copyTimer: 0, log: [], tab: null, raf: 0, waiters: [] };
   term.attachCustomKeyEventHandler((e) => {
     const seq = editKey(e);
     if (!seq) return true;
@@ -671,6 +778,7 @@ function setPaneState(pane, state) {
   pane.state = state;
   pane.stateEl.className = `pane-state ${state}`;
   pane.stateEl.textContent = stateText(state);
+  if (state === 'closed') pane.autoEl.hidden = true;
   if (state === 'ready' || state === 'closed') for (const done of pane.waiters.splice(0)) done(state === 'ready');
   renderTree();
   if (activePane() === pane) sftpSync(true);
@@ -708,6 +816,16 @@ function onInput(pane, data, binary = false) {
 
 api.on('term:data', (paneId, data) => S.panes.get(paneId)?.term.write(data));
 api.on('term:status', (paneId, text) => S.panes.get(paneId)?.term.writeln(`\x1b[90m${text}\x1b[0m`));
+// 자동 입력, 작업의 진행 상황 (끝나면 null 이 온다)
+api.on('auto:progress', (paneId, p) => {
+  const pane = S.panes.get(paneId);
+  if (!pane) return;
+  pane.autoEl.hidden = !p;
+  if (!p) return;
+  const extra = p.state === 'hold' ? tr` · Enter 를 눌러 실행` : p.state === 'ask' ? tr` · 비밀값 입력 대기` : '';
+  $('.pane-auto-text', pane.autoEl).textContent = `${p.name} ${p.step}/${p.total}${p.host ? ` · ${p.host}` : ''}${extra}`;
+  pane.autoEl.classList.toggle('hold', p.state === 'hold');
+});
 api.on('term:closed', (paneId) => {
   const pane = S.panes.get(paneId);
   if (!pane) return;
@@ -833,7 +951,7 @@ function renderTabs() {
   for (const id of ['btnSplitRow', 'btnSplitCol', 'btnBroadcast']) $(`#${id}`).disabled = !tab;
   $('#btnBroadcast').className = tab?.broadcast ? 'on warn' : '';
   $('#btnBroadcast .lbl').textContent = tab?.broadcast ? tr`동시 입력 켜짐` : tr`동시 입력`;
-  $('#btnSftp').className = S.sftpOpen ? 'on' : '';
+  $('#btnSftp').classList.toggle('on', S.sftpOpen);
 }
 
 function splitPane(dir, sessionId) {
@@ -911,7 +1029,12 @@ function toggleBroadcast() {
 }
 
 // ---------- SFTP panel ----------
-const F = { paneId: null, path: '', entries: [], sel: new Set(), anchor: -1, jobs: new Map(), nav: 0 };
+const F = { paneId: null, path: '', entries: [], sel: new Set(), anchor: -1, jobs: new Map(), nav: 0, busy: 0 };
+// 서버의 답을 기다리는 요청 수. 하나라도 있으면 패널 위쪽에 진행 막대를 보인다.
+function sftpBusy(delta) {
+  F.busy = Math.max(0, F.busy + delta);
+  $('#sftpBusy').classList.toggle('on', F.busy > 0);
+}
 
 const fmtSize = (n) => {
   if (n < 1024) return `${n} B`;
@@ -948,7 +1071,8 @@ function askTermCwd(pane, delay = 0) {
   const nav = F.nav;
   pane.cwdTimer = setTimeout(() => {
     if (S.panes.get(pane.id)?.state !== 'ready') return;
-    api.ssh.cwd(pane.id).then((dir) => { if (S.panes.has(pane.id)) onTermCwd(pane, dir, F.nav !== nav); }, () => {});
+    sftpBusy(1);
+    api.ssh.cwd(pane.id).then((dir) => { if (S.panes.has(pane.id)) onTermCwd(pane, dir, F.nav !== nav); }, () => {}).finally(() => sftpBusy(-1));
   }, delay);
 }
 function toggleFollow() {
@@ -963,17 +1087,32 @@ function toggleFollow() {
 
 // ---- 기록: 앱이 서버에 실제로 보낸 요청을 창별로 모아 보여 준다 (메모리에만 둔다) ----
 const LOG_MAX = 2000;
-let logPane = null;
+// 기록 창은 두 가지를 보여 준다: 터미널 창의 기록(메모리에만 있음), 작업의 실행 기록(암호화해 저장됨).
+let logView = null; // { type: 'pane', id } | { type: 'runs', id, name, runs }
+const pad2 = (x) => String(x).padStart(2, '0');
 const logLine = ({ t, text }) => {
   const d = new Date(t);
-  const p = (x) => String(x).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}  ${text}`;
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}  ${text}`;
+};
+const runLine = (r) => {
+  const d = new Date(r.at);
+  const when = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  const result = { done: tr`완료`, stopped: tr`중단`, rejected: tr`비밀값 거부`, timeout: tr`시간 초과`, error: tr`오류`, upload: tr`업로드 실패` }[r.result] || r.result;
+  const parts = [when, result, r.total ? tr`${r.step}/${r.total} 단계` : '', tr`${Math.round(r.ms / 1000)}초`, r.file, r.hosts.join(', '), r.error].filter(Boolean);
+  return parts.join('  ');
 };
 function renderLog() {
-  const pane = S.panes.get(logPane);
   const body = $('#logBody');
-  $('#logTitle').textContent = pane ? tr`기록: ${pane.name}` : tr`기록`;
-  body.textContent = pane?.log.length ? pane.log.map(logLine).join('\n') : tr`아직 보낸 요청이 없습니다.`;
+  if (logView?.type === 'runs') {
+    $('#logTitle').textContent = tr`실행 기록: ${logView.name}`;
+    $('#logNote').textContent = tr`이 작업을 언제 실행했고 어떻게 끝났는지 보여 줍니다. 명령의 출력과 비밀값은 남기지 않습니다. 다른 설정과 같이 암호화해 저장하며, 최근 300건까지 둡니다.`;
+    body.textContent = logView.runs.length ? logView.runs.map(runLine).join('\n') : tr`아직 실행한 적이 없습니다.`;
+  } else {
+    const pane = S.panes.get(logView?.id);
+    $('#logTitle').textContent = pane ? tr`기록: ${pane.name}` : tr`기록`;
+    $('#logNote').textContent = tr`SFTP 패널에서 한 동작과, 작업이나 자동 입력이 대신 입력한 내용을 보여 줍니다. 터미널에 직접 친 명령은 기록하지 않습니다. 앱을 끄면 사라지고 파일로 저장하지 않습니다.`;
+    body.textContent = pane?.log.length ? pane.log.map(logLine).join('\n') : tr`아직 보낸 요청이 없습니다.`;
+  }
   body.scrollTop = body.scrollHeight;
 }
 api.on('op:log', (paneId, entry) => {
@@ -981,16 +1120,33 @@ api.on('op:log', (paneId, entry) => {
   if (!pane) return;
   pane.log.push(entry);
   if (pane.log.length > LOG_MAX) pane.log.splice(0, pane.log.length - LOG_MAX);
-  if (logPane === paneId && $('#logDlg').open) renderLog();
+  if (logView?.type === 'pane' && logView.id === paneId && $('#logDlg').open) renderLog();
 });
 $('#sftpLog').onclick = () => {
   const pane = activePane();
   if (!pane) return toast(tr`열린 세션이 없습니다`, true);
-  logPane = pane.id;
+  logView = { type: 'pane', id: pane.id };
   $('#logDlg').showModal();
   renderLog(); // 창이 보인 뒤에 그려야 맨 아래(최근 기록)로 내려간다
 };
-$('#logClear').onclick = () => { const pane = S.panes.get(logPane); if (pane) pane.log = []; renderLog(); };
+async function showRuns(dp) {
+  try {
+    logView = { type: 'runs', id: dp.id, name: dp.name, runs: await api.store.deployRuns(dp.id) };
+    $('#logDlg').showModal();
+    renderLog();
+  } catch (e) {
+    fail(e);
+  }
+}
+$('#logClear').onclick = async () => {
+  if (logView?.type === 'runs') {
+    logView.runs = await api.store.clearDeployRuns(logView.id).catch((e) => { fail(e); return logView.runs; });
+  } else {
+    const pane = S.panes.get(logView?.id);
+    if (pane) pane.log = [];
+  }
+  renderLog();
+};
 $('#logClose').onclick = () => $('#logDlg').close();
 $('#logDlg').addEventListener('close', () => focusActive());
 
@@ -1010,8 +1166,19 @@ function sftpSync(force = false) {
   if (F.paneId !== pane.id || force) {
     if (F.paneId !== pane.id) { F.path = ''; F.entries = []; F.sel.clear(); sftpMessage(tr`불러오는 중...`); }
     F.paneId = pane.id;
-    sftpLoad(pane.cwd);
-    askTermCwd(pane);
+    if (S.follow && !pane.cwd) {
+      // 처음 여는 창: 터미널의 위치부터 물어보고 그 폴더를 연다 (홈을 먼저 열었다가 같은 폴더를 한 번 더 읽지 않게).
+      sftpBusy(1);
+      api.ssh.cwd(pane.id).then((dir) => dir, () => null).then((dir) => {
+        sftpBusy(-1);
+        if (F.paneId !== pane.id) return;
+        if (dir) pane.termCwd = dir;
+        sftpLoad(dir || '');
+      });
+    } else {
+      sftpLoad(pane.cwd);
+      askTermCwd(pane);
+    }
   }
 }
 
@@ -1020,6 +1187,7 @@ async function sftpLoad(dir, quiet = false) {
   const id = F.paneId;
   if (!id) return;
   if (!quiet) F.nav++;
+  sftpBusy(1);
   try {
     const r = await api.sftp.list(id, dir || '');
     if (F.paneId !== id) return;
@@ -1037,6 +1205,8 @@ async function sftpLoad(dir, quiet = false) {
     if (quiet) return;
     if (F.entries.length && dir !== F.path) fail(e);
     else sftpMessage(errMsg(e), true);
+  } finally {
+    sftpBusy(-1);
   }
 }
 
@@ -1152,6 +1322,17 @@ function renderJobs() {
   }));
 }
 
+// 왼쪽 사이드바(세션, 작업 목록)를 접거나 편다. 접으면 터미널이 그만큼 넓어진다.
+function toggleSidebar() {
+  S.sideOpen = !S.sideOpen;
+  setPref('sideOpen', S.sideOpen);
+  $('#sidebar').hidden = !S.sideOpen;
+  $('#sideResizer').hidden = !S.sideOpen;
+  $('#btnSidebar').classList.toggle('on', S.sideOpen);
+  focusActive();
+}
+$('#btnSidebar').onclick = toggleSidebar;
+
 function toggleSftp() {
   S.sftpOpen = !S.sftpOpen;
   setPref('sftpOpen', S.sftpOpen);
@@ -1247,6 +1428,7 @@ function selectAll() {
 }
 
 function findSession() {
+  if (!S.sideOpen) toggleSidebar();
   const input = $('#treeFilter');
   input.focus();
   input.select();
@@ -1279,6 +1461,7 @@ const COMMANDS = {
   clear: () => activePane()?.term.clear(),
   broadcast: toggleBroadcast,
   sftp: toggleSftp,
+  sidebar: toggleSidebar,
   fontUp: () => setFontSize(S.fontSize + 1),
   fontDown: () => setFontSize(S.fontSize - 1),
   fontReset: () => setFontSize(FONT_SIZE.base),
@@ -1319,7 +1502,7 @@ function shortcutOf(e) {
     case 'KeyD': return shift ? 'splitCol' : 'splitRow';
     case 'KeyW': return shift ? 'closeTab' : 'closePane';
     case 'KeyI': return shift ? 'broadcast' : null;
-    case 'KeyB': return plain('sftp');
+    case 'KeyB': return shift ? 'sidebar' : 'sftp';
     case 'KeyN': return plain('newSession');
     case 'KeyP': return plain('findSession');
     case 'KeyK': return plain('clear');
@@ -1343,9 +1526,13 @@ window.addEventListener('keydown', (e) => {
 // ---------- boot ----------
 for (const [id, name] of Object.entries({
   btnImport: 'download', // "+ 세션" 같은 버튼은 글자에 이미 + 가 있어 아이콘을 붙이지 않는다
-  btnSplitRow: 'splitRow', btnSplitCol: 'splitCol', btnBroadcast: 'broadcast', btnSftp: 'files',
+  btnSplitRow: 'splitRow', btnSplitCol: 'splitCol', btnBroadcast: 'broadcast',
   sftpUp: 'up', sftpRefresh: 'refresh', sftpUpload: 'upload', sftpDownload: 'download', sftpMkdir: 'newFolder', sftpLog: 'list', sftpFollow: 'follow',
 })) decorate(id, name);
+// 양쪽 패널을 접고 펴는 버튼은 글자 없이 아이콘만 둔다.
+$('#btnSidebar').replaceChildren(icon('sideLeft'));
+$('#btnSftp').replaceChildren(icon('sideRight'));
+$('#btnSidebar').classList.add('on');
 
 // ---------- 언어 ----------
 // index.html 에 적힌 한국어 문구(글자, title, placeholder) 중 번역표에 있는 것을 모아 두고, 언어를 바꿀 때 고쳐 쓴다.
@@ -1387,5 +1574,6 @@ api.on('ui:lang', setLang);
 $('#sftpFollow').classList.toggle('on', S.follow);
 // SFTP 패널은 기본으로 열어 두고, 닫았으면 다음 실행 때도 닫힌 채로 시작한다.
 if (pref('sftpOpen', true) !== false) toggleSftp();
+if (pref('sideOpen', true) === false) toggleSidebar();
 api.store.get().then(applyState, fail);
 renderTabs();

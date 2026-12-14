@@ -226,7 +226,8 @@ const TERM_REPLY = /^(?:\x1b\[[?>]?[\d;]*[cRn]|\x1b\[[IO]|\x1b[\]P][^\x07\x1b]*(
 const PROMPT = /[$#%>]$/;
 
 // opts.ask(step) -> Promise<string|null>: 저장하지 않은 비밀값(step.ask)을 그 물음이 나왔을 때 사용자에게 받아 온다.
-// opts: { tag, timeout, promptOnly, seed, doneText, ask } -> Promise<'done' | 'stopped' | 'rejected' | 'timeout' | 'error'>
+// opts.onProgress({ step, total, host, state: 'wait' | 'ask' | 'hold' } | null): 지금 몇 번째 단계인지 알린다. 끝나면 null.
+// opts: { tag, timeout, promptOnly, seed, doneText, ask, onProgress } -> Promise<'done' | 'stopped' | 'rejected' | 'timeout' | 'error'>
 function runSteps(entry, steps, cb, opts = {}) {
   const tag = opts.tag || tr`자동 입력`;
   let buf = opts.seed || '';
@@ -235,6 +236,18 @@ function runSteps(entry, steps, cb, opts = {}) {
   let sentAll = false; // 모든 단계를 보내고 마지막 비밀값의 거부 여부만 지켜보는 중
   let wake = () => {};
   const say = (text) => cb.onStatus(`\r\n\x1b[33m[${tag}] ${text}`);
+  // 기록 창에 남길 내용 (앱이 대신 입력한 것). 비밀값은 값 대신 "(비밀값)"이라고만 남긴다.
+  const note = (text) => {
+    try {
+      opts.log?.(text);
+    } catch {}
+  };
+  const at = (i) => `${i + 1}/${steps.length}${steps[i].host ? ` ${steps[i].host}` : ''}`;
+  const report = (i, state) => {
+    try {
+      opts.onProgress?.(i == null ? null : { step: i + 1, total: steps.length, host: steps[i].host || '', state });
+    } catch {}
+  };
   const auto = {
     holding: false,
     feed(d) {
@@ -312,6 +325,7 @@ function runSteps(entry, steps, cb, opts = {}) {
       sentAll = !step;
       if (sentAll && !asked) break;
       if (step?.note) say(step.note);
+      if (step) report(i, 'wait');
       // 앞 명령이 끝나기를 기다리는 단계는 오래 걸릴 수 있다 (파일 복사, 배포 스크립트).
       const limit = !step ? STEP_REJECT_WATCH : (opts.timeout && i > 0 ? opts.timeout : STEP_TIMEOUT);
       const result = await waitFor(step, limit, i);
@@ -328,12 +342,14 @@ function runSteps(entry, steps, cb, opts = {}) {
         return 'timeout';
       }
       if (typeof result === 'number') {
+        for (let k = i; k < result; k++) note(tr`${at(k)} 건너뜀 (서버가 묻지 않음)`);
         i = result - 1;
         continue;
       }
       let value = step.send;
       if (step.ask && opts.ask) {
         const line = lastLine();
+        report(i, 'ask');
         value = await opts.ask(step);
         if (stopped || entry.closed) return 'stopped';
         if (!value) {
@@ -353,21 +369,30 @@ function runSteps(entry, steps, cb, opts = {}) {
       asked = step.masked ? lastLine() : '';
       buf = '';
       fresh = false;
+      const shown = step.masked ? tr`(비밀값)` : value;
       if (step.hold && !step.masked) {
+        note(tr`${at(i)} 입력만 함 (Enter 대기): ${shown}`);
         say(tr`다음 명령을 입력해 두었습니다. 확인하고 Enter 를 누르면 실행하고 이어 갑니다 (Ctrl+C 를 누르면 중단)`);
         entry.stream.write(value);
+        report(i, 'hold');
         await held();
         if (stopped || entry.closed) return 'stopped';
+        note(tr`${at(i)} Enter 로 실행`);
         buf = '';
       } else {
+        note(tr`${at(i)} 입력: ${shown}`);
         entry.stream.write(`${value}\r`);
       }
     }
     sentAll = true;
     if (opts.doneText) say(opts.doneText);
     return 'done';
-  })().finally(() => {
+  })().then((result) => {
+    note({ done: tr`끝: 모든 단계 입력`, stopped: tr`끝: 중단됨`, rejected: tr`끝: 비밀값이 거부되어 중단`, timeout: tr`끝: 기다리던 문구가 나오지 않아 중단`, error: tr`끝: 오류로 중단` }[result] || result);
+    return result;
+  }).finally(() => {
     stopped = true;
+    report(null);
     if (entry.auto === auto) entry.auto = null;
   });
 }
@@ -418,7 +443,7 @@ async function open(paneId, sessionId, cols, rows, cb) {
       cb.onClose();
     };
     const steps = deps.getLoginSteps(chain.at(-1));
-    if (steps.length) runSteps(entry, steps, cb);
+    if (steps.length) runSteps(entry, steps, cb, { onProgress: cb.onAuto, log: (text) => log(paneId, tr`자동 입력 ${text}`) });
     const onData = (d) => {
       cb.onData(d);
       // 작업을 시작할 때 지금 셸 프롬프트가 떠 있는지 보려고 출력의 끝부분만 메모리에 둔다.
@@ -467,41 +492,71 @@ function closeAll() {
 // ---- 터미널의 현재 폴더 ----
 // 같은 접속의 별도 명령 통로에서, 터미널 셸(또는 그 위에서 실행 중인 프로그램)의 작업 폴더를 읽는다.
 // 터미널에는 아무것도 입력하지 않는다. 읽을 수 없으면(다른 계정으로 전환한 경우 등) null.
+//
+// 서버마다 사정이 달라 아래를 견디게 짰다 (Ubuntu 컨테이너의 sshd 로 하나씩 재현해 확인, 2026-12):
+// - 접속할 때 안내문을 찍는 서버: 결과 줄 앞에 표식(SOLDECK_CWD=)을 붙여 그 줄만 읽는다.
+// - ps 가 없는 서버: Linux 에서는 /proc 만 읽는다. /proc 가 없는 곳(macOS)에서만 ps, lsof 를 쓴다.
+// - 로그인 셸이 csh 계열인 서버: 따옴표 안에 줄바꿈이 있으면 오류가 나므로 한 줄로 보낸다.
+// - 세션 녹화처럼 셸을 감싸는 프로그램이 있는 서버: 감싼 프로그램 밑에서 다른 터미널을 쓰는 프로세스를 찾아 내려간다.
+// 작은따옴표는 쓰지 않는다 (전체를 작은따옴표로 감싸 보낸다). 느낌표 뒤에 글자가 오는 표현도 쓰지 않는다 (csh 가 명령 기록으로 바꾸려 한다).
+const CWD_MARK = 'SOLDECK_CWD=';
 const CWD_SCRIPT = [
-  't=$(ps -A -o pid=,ppid=,tty= 2>/dev/null | while read a b c; do if [ "$b" = "$PPID" ] && [ "$c" != "?" ] && [ "$c" != "??" ]; then echo "$a"; break; fi; done)',
-  '[ -n "$t" ] || exit 1',
-  'f=$(ps -o tpgid= -p "$t" 2>/dev/null | tr -d " ")',
-  'for p in $f $t; do',
-  '  d=$(readlink "/proc/$p/cwd" 2>/dev/null)',
-  '  [ -n "$d" ] || d=$(lsof -a -d cwd -p "$p" -Fn 2>/dev/null | sed -n "s/^n//p" | head -n 1)',
-  '  if [ -n "$d" ]; then printf "%s\\n" "$d"; exit 0; fi',
-  'done',
-  'exit 1',
-].join('\n');
+  // 닫는 괄호는 변수에 담아 쓴다 (macOS 의 오래된 bash 는 $( ) 안의 닫는 괄호를 명령의 끝으로 잘못 읽는다).
+  'me=$PPID; t=; ty=; fg=; d=; rp=")";',
+  'if [ -r /proc/$$/stat ]; then',
+  // 프로세스마다 "번호 부모 터미널 앞쪽그룹" 한 줄씩 (stat 의 이름 칸에는 공백이 있을 수 있어 닫는 괄호 뒤부터 읽는다)
+  '  L=$(for f in /proc/[0-9]*/stat; do read -r s < "$f" || continue; p=${f#/proc/}; p=${p%/stat}; s=${s##*$rp }; set -- $s; echo "$p $2 $5 $6"; done 2>/dev/null);',
+  // 이 접속(부모 sshd)이 띄운, 터미널이 있는 프로세스 = 터미널 셸
+  '  r=$(echo "$L" | while read p pp y g; do if [ "$pp" = "$me" ] && [ "$y" != 0 ]; then echo "$p $y $g"; break; fi; done); set -- $r; t=$1; ty=$2; fg=$3;',
+  // 그 밑(3대까지)에 다른 터미널을 쓰는 프로세스가 있으면 그쪽이 실제 셸이다. 4번까지 내려간다.
+  '  n=0; while [ -n "$t" ] && [ $n -lt 4 ]; do n=$((n+1)); fr=" $t "; hit=; k=0;',
+  '    while [ -z "$hit" ] && [ $k -lt 3 ] && [ "$fr" != " " ]; do k=$((k+1));',
+  '      hit=$(echo "$L" | while read p pp y g; do case "$fr" in (*" $pp "*) if [ "$y" != 0 ] && [ "$y" != "$ty" ]; then echo "$p $y $g"; break; fi;; esac; done);',
+  '      fr=" $(echo "$L" | while read p pp y g; do case "$fr" in (*" $pp "*) printf "%s " "$p";; esac; done)";',
+  '    done;',
+  '    [ -n "$hit" ] || break; set -- $hit; t=$1; ty=$2; fg=$3;',
+  '  done;',
+  '  for p in $fg $t; do [ "$p" -gt 0 ] 2>/dev/null || continue; d=$(readlink "/proc/$p/cwd" 2>/dev/null); [ -z "$d" ] || break; done;',
+  'else',
+  '  t=$(ps -A -o pid=,ppid=,tty= 2>/dev/null | while read a b c; do if [ "$b" = "$me" ] && [ "$c" != "?" ] && [ "$c" != "??" ]; then echo "$a"; break; fi; done);',
+  '  if [ -n "$t" ]; then fg=$(ps -o tpgid= -p "$t" 2>/dev/null | tr -d " "); for p in $fg $t; do d=$(lsof -a -d cwd -p "$p" -Fn 2>/dev/null | sed -n "s/^n//p" | head -n 1); [ -z "$d" ] || break; done; fi;',
+  'fi;',
+  `if [ -z "$t" ]; then echo "${CWD_MARK}-noshell"; elif [ -z "$d" ]; then echo "${CWD_MARK}-nocwd"; else printf "%s%s\\n" "${CWD_MARK}" "$d"; fi`,
+];
+const CWD_COMMAND = `exec /bin/sh -c '${CWD_SCRIPT.map((l) => l.trim()).join(' ')}'`;
 
 function cwd(paneId) {
   const entry = conns.get(paneId);
   if (!entry?.stream) return Promise.resolve(null);
   entry.cwd ||= new Promise((resolve) => {
     let out = '';
+    let err = '';
     let stream = null;
     const timer = setTimeout(() => { stream?.close(); resolve(null); }, 5000);
     // 명령 전문은 창마다 처음 한 번만 남기고, 그 뒤로는 결과만 남긴다.
     if (!entry.cwdLogged) {
       entry.cwdLogged = true;
-      log(paneId, tr`exec (터미널 위치 조회에 쓰는 명령 전문)\n${CWD_SCRIPT.split('\n').map((l) => `    ${l}`).join('\n')}`);
+      log(paneId, tr`exec (터미널 위치 조회에 쓰는 명령 전문)\n${CWD_SCRIPT.map((l) => `    ${l}`).join('\n')}`);
     }
-    entry.clients.at(-1).exec(`exec /bin/sh -c '${CWD_SCRIPT}'`, (e, st) => {
+    entry.clients.at(-1).exec(CWD_COMMAND, (e, st) => {
       if (e) { clearTimeout(timer); log(paneId, tr`exec 터미널 위치 조회 -> 실패: ${e.message}`); return resolve(null); }
       stream = st;
-      st.on('data', (d) => { out += d; });
-      st.stderr.on('data', () => {});
+      st.on('data', (d) => { if (out.length < 65536) out += d; });
+      st.stderr.on('data', (d) => { if (err.length < 400) err += d; });
       st.on('close', () => {
         clearTimeout(timer);
-        const dir = out.split('\n')[0];
+        // 안내문 같은 다른 출력이 섞여도 표식이 붙은 마지막 줄만 본다.
+        const line = out.split('\n').reverse().find((l) => l.startsWith(CWD_MARK));
+        const dir = line ? line.slice(CWD_MARK.length).replace(/\r$/, '') : '';
         const ok = dir.startsWith('/') && dir.length < 4096;
+        let seen = dir;
+        if (!ok) {
+          const why = dir === '-noshell' ? tr`터미널 셸을 찾지 못했습니다`
+            : dir === '-nocwd' ? tr`셸의 위치를 읽을 권한이 없습니다`
+              : tr`서버가 조회 명령을 실행하지 못했습니다${err.trim() ? `: ${err.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 120)}` : ''}`;
+          seen = tr`알 수 없음 (${why})`;
+        }
         // Enter 마다 조회하므로, 결과가 바뀌었을 때만 기록한다.
-        const seen = ok ? dir : tr`알 수 없음`;
         if (seen !== entry.cwdSeen) log(paneId, tr`exec 터미널 위치 조회 -> ${seen}`);
         entry.cwdSeen = seen;
         resolve(ok ? dir : null);
@@ -522,7 +577,13 @@ function checkAuto(paneId) {
 // 터미널에 직접 친 것과 같은 통로로 단계를 차례로 입력한다. 끝난 이유를 돌려준다.
 async function runAuto(paneId, steps, opts) {
   const entry = checkAuto(paneId);
-  return runSteps(entry, steps, entry.cb, { ...opts, promptOnly: true, seed: entry.tail });
+  const label = `${opts.tag || ''}${opts.name ? ` "${opts.name}"` : ''}`.trim();
+  return runSteps(entry, steps, entry.cb, { ...opts, promptOnly: true, seed: entry.tail, log: (text) => log(paneId, `${label} ${text}`.trim()) });
+}
+
+// 진행 중인 자동 입력(접속 후 자동 입력, 작업)을 사용자가 멈춘다.
+function stopAuto(paneId) {
+  conns.get(paneId)?.auto?.stop(tr`남은 단계를 중단했습니다`);
 }
 
 const count = () => [...conns.values()].filter((e) => e.stream).length;
@@ -538,4 +599,4 @@ function getSftp(paneId) {
   return entry.sftp;
 }
 
-module.exports = { init, open, write, resize, close, closeAll, count, getSftp, cwd, log, checkAuto, runAuto };
+module.exports = { init, open, write, resize, close, closeAll, count, getSftp, cwd, log, checkAuto, runAuto, stopAuto };

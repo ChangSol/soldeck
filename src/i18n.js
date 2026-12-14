@@ -262,18 +262,18 @@
     "Enter a command",
   "명령은 {0}개까지 저장할 수 있습니다":
     "Up to {0} commands can be saved",
-  "대상 서버는 {0}대까지 넣을 수 있습니다":
-    "Up to {0} target servers can be added",
-  "대상 서버 이름에 쓸 수 없는 글자가 있습니다: {0}":
-    "Target server name contains characters that are not allowed: {0}",
+  "반복할 서버는 {0}대까지 넣을 수 있습니다":
+    "Up to {0} servers to repeat for can be added",
+  "반복할 서버 이름에 쓸 수 없는 글자가 있습니다: {0}":
+    "A server name to repeat for contains characters that are not allowed: {0}",
   "올릴 폴더 경로에 제어 문자가 들어 있습니다":
     "The upload folder path contains control characters",
   "입력할 단계를 하나 이상 넣으세요":
     "Add at least one step",
   "비밀값 단계에는 \"기다릴 문구\"를 적으세요 (예: [sudo]). 그 문구가 나온 물음에만 보냅니다":
     "Secret steps need \"Text to wait for\" (e.g. [sudo]). The secret is sent only to a prompt containing that text",
-  "{host} 를 쓰려면 대상 서버를 적으세요":
-    "To use {host}, enter target servers",
+  "{host} 를 쓰려면 \"반복할 서버\"를 적으세요":
+    "To use {host}, fill in \"Servers to repeat for\"",
   "작업은 {0}개까지 저장할 수 있습니다":
     "Up to {0} tasks can be saved",
   "파일 이름이나 경로에 제어 문자가 들어 있어 실행하지 않았습니다":
@@ -284,8 +284,8 @@
     "home folder",
   "올릴 곳: 접속한 서버의 {0} (같은 이름이 있으면 덮어씁니다)":
     "Upload to: {0} on the connected server (an existing file with the same name is overwritten)",
-  "대상 서버 ({0}대, 차례로): {1}":
-    "Target servers ({0}, in order): {1}",
+  "반복할 서버 ({0}대, 차례로): {1}":
+    "Servers to repeat for ({0}, in order): {1}",
   "서버마다 터미널에 입력할 내용:":
     "Typed into the terminal for each server:",
   "터미널에 입력할 내용:":
@@ -346,8 +346,8 @@
     "Edit Command: {0}",
   "새 명령":
     "New Command",
-  "대상: {0}\n":
-    "Targets: {0}\n",
+  "반복할 서버: {0}\n":
+    "Repeat for: {0}\n",
   "현재 터미널에서 실행":
     "Run in Current Terminal",
   "{0}대":
@@ -480,7 +480,7 @@
     "Commands",
   "+ 명령":
     "+ Command",
-  "누르면 파일을 골라 현재 터미널의 서버에 올리고, 저장해 둔 명령을 대상 서버마다 차례로 입력합니다. (예: jar 배포) 제목을 눌러 접거나 폅니다.":
+  "누르면 파일을 골라 서버에 올리고, 저장해 둔 명령을 그 터미널에 차례로 입력합니다. (예: jar 배포) 제목을 눌러 접거나 폅니다.":
     "Click a task to choose a file, upload it to the current terminal's server, and type the saved commands for each target server in order. (e.g. deploying a jar) Click the title to collapse or expand.",
   "+ 작업":
     "+ Task",
@@ -574,14 +574,16 @@
     "Folder to upload to (on the connected server, e.g. the bastion)",
   "비우면 홈 폴더":
     "Home folder if empty",
-  "대상 서버":
-    "Target servers",
-  "예: was01, was02 (여러 대면 쉼표로 구분)":
-    "e.g. was01, was02 (separate several with commas)",
-  "대상 서버마다 터미널에 입력할 내용":
-    "Typed into the terminal for each target server",
-  "{file} 은 올라간 파일의 경로, {name} 은 파일 이름, {host} 는 대상 서버로 바뀝니다.":
-    "{file} becomes the uploaded file's path, {name} the file name, and {host} the target server.",
+  "반복할 서버 ({host})":
+    "Servers to repeat for ({host})",
+  "여기에 적은 이름마다 아래 단계를 처음부터 끝까지 한 번씩 되풀이하고, 명령의 {host} 자리에 그 이름을 넣습니다. 앱이 이 서버에 직접 접속하지는 않습니다. 서버가 한 대면 비워 두고 명령에 이름을 직접 적어도 됩니다.":
+    "The steps below run from start to finish once for each name listed here, with {host} in the commands replaced by that name. The app does not connect to these servers itself. With a single server, you can leave this empty and write the name directly in the commands.",
+  "예: was01, was02 (비우면 한 번만 실행)":
+    "e.g. was01, was02 (leave empty to run once)",
+  "터미널에 입력할 내용 (반복할 서버마다 한 번씩)":
+    "Typed into the terminal (once per server to repeat for)",
+  "{file} 은 올라간 파일의 경로, {name} 은 파일 이름, {host} 는 반복할 서버 이름으로 바뀝니다.":
+    "{file} becomes the uploaded file's path, {name} the file name, and {host} the name of the server being repeated for.",
   "명령은 앞 명령이 끝나 셸 프롬프트($, #)가 다시 나오면 입력합니다. 프롬프트 모양이 다르면 \"기다릴 문구\"에 적으세요.":
     "Each command is typed once the previous one finishes and the shell prompt ($, #) is back. If your prompt looks different, put it in \"Text to wait for\".",
   "비밀번호는 \"비밀값\"을 체크하고 \"기다릴 문구\"에 [sudo] 처럼 그 물음에만 나오는 글자를 적으세요. 그 물음이 나올 때만 보내고, 묻지 않으면 건너뛰며, 거부되면 멈춥니다.":
@@ -600,6 +602,126 @@
     "Close",
   "언어":
     "Language",
+  "왼쪽 사이드바 표시/숨기기 (Cmd+Shift+B)":
+    "Show/hide the left sidebar (Cmd+Shift+B)",
+  "SFTP 패널 표시/숨기기 (Cmd+B)":
+    "Show/hide the SFTP panel (Cmd+B)",
+  "왼쪽 사이드바":
+    "Left Sidebar",
+  "명령 관리...":
+    "Manage Commands...",
+  "터미널 창의 \"명령\" 버튼에서 고르면 그 터미널에 넣습니다. 실행은 Enter 를 직접 눌러야 합니다.":
+    "Pick one from the \"Command\" button on a terminal pane to insert it into that terminal. Press Enter yourself to run it.",
+  "{0} 건너뜀 (서버가 묻지 않음)":
+    "{0} skipped (the server did not ask)",
+  "{0} 입력만 함 (Enter 대기): {1}":
+    "{0} typed only (waiting for Enter): {1}",
+  "{0} Enter 로 실행":
+    "{0} run with Enter",
+  "{0} 입력: {1}":
+    "{0} typed: {1}",
+  "끝: 모든 단계 입력":
+    "end: all steps typed",
+  "끝: 중단됨":
+    "end: stopped",
+  "끝: 비밀값이 거부되어 중단":
+    "end: stopped because a secret was rejected",
+  "끝: 기다리던 문구가 나오지 않아 중단":
+    "end: stopped because the expected text did not appear",
+  "끝: 오류로 중단":
+    "end: stopped by an error",
+  "자동 입력 {0}":
+    "Auto input {0}",
+  "작업 \"{0}\"의 실행 기록을 지울까요?":
+    "Clear the run history of task \"{0}\"?",
+  "완료":
+    "done",
+  "비밀값 거부":
+    "secret rejected",
+  "시간 초과":
+    "timed out",
+  "오류":
+    "error",
+  "업로드 실패":
+    "upload failed",
+  "{0}/{1} 단계":
+    "step {0}/{1}",
+  "{0}초":
+    "{0}s",
+  "실행 기록: {0}":
+    "Run History: {0}",
+  "실행 기록":
+    "Run History",
+  "이 작업을 언제 실행했고 어떻게 끝났는지 보여 줍니다. 명령의 출력과 비밀값은 남기지 않습니다. 다른 설정과 같이 암호화해 저장하며, 최근 300건까지 둡니다.":
+    "Shows when this task was run and how it ended. Command output and secrets are not recorded. It is stored encrypted like the other settings, keeping the latest 300 runs.",
+  "아직 실행한 적이 없습니다.":
+    "Not run yet.",
+  "SFTP 패널에서 한 동작과, 작업이나 자동 입력이 대신 입력한 내용을 보여 줍니다. 터미널에 직접 친 명령은 기록하지 않습니다. 앱을 끄면 사라지고 파일로 저장하지 않습니다.":
+    "Shows your SFTP panel actions and what tasks or auto input typed for you. Commands you type in the terminal are not logged. The log is cleared when the app quits and is never saved to a file.",
+  "터미널 셸을 찾지 못했습니다":
+    "the terminal shell was not found",
+  "셸의 위치를 읽을 권한이 없습니다":
+    "no permission to read the shell's folder",
+  "서버가 조회 명령을 실행하지 못했습니다{0}":
+    "the server could not run the lookup command{0}",
+  "알 수 없음 ({0})":
+    "unknown ({0})",
+  "올릴 폴더가 서버에 없습니다: {0} (접속한 서버에 먼저 만들거나, 작업 편집에서 폴더를 고치세요)":
+    "The upload folder does not exist on the server: {0} (create it on the connected server first, or fix the folder in the task editor)",
+  "파일을 올리지 못했습니다 ({0}): {1}":
+    "Could not upload the file ({0}): {1}",
+  "현재 터미널":
+    "current terminal",
+  "중단":
+    "Stop",
+  "남은 단계를 중단합니다":
+    "Stop the remaining steps",
+  "남은 단계를 중단했습니다":
+    "The remaining steps were stopped",
+  " · Enter 를 눌러 실행":
+    " · press Enter to run",
+  " · 비밀값 입력 대기":
+    " · waiting for a secret",
+  "명령 (Enter 는 직접)":
+    "Command (you press Enter)",
+  "비밀값 (저장)":
+    "Secret (stored)",
+  "비밀값 (매번 묻기)":
+    "Secret (ask every time)",
+  "명령은 그대로 입력하고 Enter 를 누릅니다. 비밀값은 암호화해 저장하고 서버가 물을 때만 보냅니다.":
+    "A command is typed as is, followed by Enter. A secret is stored encrypted and sent only when the server asks.",
+  "보낼 내용":
+    "Text to send",
+  "기다릴 문구":
+    "Text to wait for",
+  "종류":
+    "Type",
+  "도움말":
+    "Help",
+  "누르면 지금 고른 줄의 보낼 내용에 넣습니다":
+    "Click to insert into the text to send of the selected row",
+  "비밀번호는 종류를 \"비밀값\"으로 고르고 \"기다릴 문구\"에 [sudo] 처럼 그 물음에만 나오는 글자를 적으세요. 그 물음이 나올 때만 보내고, 묻지 않으면 건너뛰며, 거부되면 멈춥니다.":
+    "For passwords, choose the type \"Secret\" and put text that appears only in that prompt, like [sudo], in \"Text to wait for\". It is sent only when that prompt appears, skipped if not asked, and the steps stop if it is rejected.",
+  "\"비밀값 (매번 묻기)\"는 값을 저장하지 않고, 실행 중 그 물음이 나왔을 때 입력받습니다.":
+    "\"Secret (ask every time)\" does not store the value; you are asked when the prompt appears during a run.",
+  "\"명령 (Enter 는 직접)\"은 입력만 해 두고, Enter 를 누르면 실행한 뒤 이어 갑니다. 운영 서버를 바꾸는 명령에 권합니다.":
+    "\"Command (you press Enter)\" is typed only; press Enter to run it and continue. Recommended for commands that change production servers.",
+  "줄 왼쪽의 손잡이를 끌어 순서를 바꾸고, 오른쪽 버튼으로 복사하거나 지웁니다.":
+    "Drag the handle on the left of a row to reorder; use the buttons on the right to duplicate or remove.",
+  "접속하면 위에서부터 한 줄씩 입력하고 Enter 를 누릅니다. 비밀번호는 종류를 \"비밀값\"으로 고르세요. 서버가 입력을 요청할 때만 보내고, 거부되면 멈춥니다. 줄 왼쪽의 손잡이를 끌어 순서를 바꿀 수 있습니다. 직접 키를 누르면 남은 단계는 중단됩니다.":
+    "After connecting, each line is typed from the top and Enter is pressed. Choose the type \"Secret\" for passwords: they are sent only when the server asks for input, and the steps stop if one is rejected. Drag the handle on the left of a row to reorder. Pressing a key yourself stops the remaining steps.",
+  "끌어서 순서 바꾸기":
+    "Drag to reorder",
+  "단계 복사":
+    "Duplicate step",
+  "내 Mac 의 파일 올리기":
+    "Upload a file from my Mac",
+  "켜면 작업을 누를 때 파일을 골라 접속한 서버에 먼저 올립니다. 끄면 파일 없이 명령만 차례로 입력합니다.":
+    "When on, clicking the task lets you choose a file and uploads it to the connected server first. When off, only the commands are typed, with no file.",
+  "{file}, {name} 을 쓰려면 \"내 Mac 의 파일 올리기\"를 켜세요":
+    "To use {file} or {name}, turn on \"Upload a file from my Mac\"",
+  "작업 \"{0}\"을(를) 실행할까요?":
+    "Run task \"{0}\"?",
   "업데이트 확인...":
     "Check for Updates...",
   "릴리스 정보를 읽을 수 없습니다":

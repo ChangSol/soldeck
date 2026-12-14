@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
-const EVENTS = ['term:data', 'term:status', 'term:closed', 'sftp:progress', 'op:log', 'ui:prompt', 'ui:error', 'ui:lang', 'menu:cmd'];
+const EVENTS = ['term:data', 'term:status', 'term:closed', 'sftp:progress', 'op:log', 'auto:progress', 'ui:prompt', 'ui:error', 'ui:lang', 'ui:fullscreen', 'menu:cmd'];
 
 contextBridge.exposeInMainWorld('api', {
   store: {
@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('api', {
     deleteSnippet: invoke('store:deleteSnippet'),
     saveDeploy: invoke('store:saveDeploy'),
     deleteDeploy: invoke('store:deleteDeploy'),
+    deployRuns: invoke('store:deployRuns'),
+    clearDeployRuns: invoke('store:clearDeployRuns'),
     importSshConfig: invoke('store:importSshConfig'),
     pickKey: invoke('store:pickKey'),
   },
@@ -25,6 +27,7 @@ contextBridge.exposeInMainWorld('api', {
     input: (paneId, data, binary) => ipcRenderer.send('ssh:input', paneId, data, !!binary),
     resize: (paneId, cols, rows) => ipcRenderer.send('ssh:resize', paneId, cols, rows),
     close: (paneId) => ipcRenderer.send('ssh:close', paneId),
+    autoStop: (paneId) => ipcRenderer.send('ssh:autoStop', paneId),
   },
   sftp: {
     list: invoke('sftp:list'),

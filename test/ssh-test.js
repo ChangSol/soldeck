@@ -282,6 +282,11 @@ async function shellRun(paneId, sessionId, command, expect) {
     assert.strictEqual(put, path.posix.join(remote, 'app.jar'));
     assert.strictEqual(fs.readFileSync(path.join(remote, 'app.jar'), 'utf8'), 'jar-v2');
     await assert.rejects(sftp.put('p2', local, remote, notify), /파일만/);
+    // 없는 폴더에 올리려 하면 무엇이 없는지 알려 준다. ~ 로 시작하는 경로는 홈 폴더 기준으로 본다
+    await assert.rejects(sftp.put('p2', path.join(local, 'app.jar'), path.join(remote, 'no-such-dir'), notify), /올릴 폴더가 서버에 없습니다: .*no-such-dir/);
+    await assert.rejects(sftp.put('p2', path.join(local, 'app.jar'), '~/soldeck-no-such-dir-for-test', notify), /올릴 폴더가 서버에 없습니다: ~\/soldeck-no-such-dir-for-test/);
+    const homeRel = path.relative(os.homedir(), remote);
+    if (!homeRel.startsWith('..')) assert.strictEqual(await sftp.put('p2', path.join(local, 'app.jar'), `~/${homeRel}`, notify), path.posix.join(remote, 'app.jar'));
     assert.throws(() => deploy.plan([], [], '/x/a\rb.jar'), /제어 문자/);
     assert.strictEqual(deploy.plan([{ wait: '', send: 'cp {file} {name}', masked: false }], [], "/x/it's $& a.jar")[0].send,
       "cp '/x/it'\\''s $& a.jar' 'it'\\''s $& a.jar'");
@@ -307,7 +312,8 @@ async function shellRun(paneId, sessionId, command, expect) {
     };
     const dep = await autoOpen('d1', 'plain');
     const holds = () => dep.status.filter((t) => t.includes('입력해 두었습니다')).length;
-    const depRun = ssh.runAuto('d1', deploySteps, { tag: '작업', timeout: 60000, doneText: '모든 단계를 입력했습니다' });
+    const progress = [];
+    const depRun = ssh.runAuto('d1', deploySteps, { tag: '작업', timeout: 60000, doneText: '모든 단계를 입력했습니다', onProgress: (p) => progress.push(p && `${p.step}/${p.total} ${p.host} ${p.state}`) });
     await assert.rejects(ssh.runAuto('d1', deploySteps, {}), /진행 중/);
     assert(await waitUntil(() => holds() === 1), `first hold not reached: ${JSON.stringify(autoLines)} ${JSON.stringify(dep.status)}`);
     await new Promise((r) => setTimeout(r, 800));
@@ -320,6 +326,14 @@ async function shellRun(paneId, sessionId, command, expect) {
     assert.deepStrictEqual(autoLines, ['sudo scp /tmp/app.jar was01:/app/', 'sudo-pw', 'sudo ssh was01', 'sh /app/deploy.sh', 'exit',
       'sudo scp /tmp/app.jar was02:/app/', 'sudo ssh was02', 'sh /app/deploy.sh', 'exit']);
     assert(dep.status.some((t) => t.includes('[작업] was02 (2/2)')) && dep.status.some((t) => t.includes('모든 단계')));
+    // 진행 상황: 단계마다 알리고, Enter 를 기다리는 단계는 따로 알리고, 끝나면 null
+    assert.deepStrictEqual(progress.slice(0, 5), ['1/10 was01 wait', '2/10 was01 wait', '3/10 was01 wait', '4/10 was01 wait', '4/10 was01 hold']);
+    assert(progress.includes('9/10 was02 hold') && progress.at(-1) === null, JSON.stringify(progress));
+    // 기록: 대신 입력한 내용이 순서대로 남고, 비밀값은 값 대신 "(비밀값)"으로만 남는다
+    const runLog = opLog.filter((l) => l.startsWith('d1 작업 ')).map((l) => l.slice(6));
+    for (const want of ['1/10 was01 입력: sudo scp /tmp/app.jar was01:/app/', '2/10 was01 입력: (비밀값)', '4/10 was01 입력만 함 (Enter 대기): sh /app/deploy.sh',
+      '4/10 was01 Enter 로 실행', '7/10 was02 건너뜀 (서버가 묻지 않음)', '끝: 모든 단계 입력']) assert(runLog.includes(want), `missing "${want}" in ${JSON.stringify(runLog)}`);
+    assert(!opLog.join('|').includes('sudo-pw'), 'secret must not be logged');
     // 입력해 둔 명령 앞에서 Ctrl+C 를 누르면 실행하지 않고 중단한다
     autoLines.length = 0;
     const depStop = ssh.runAuto('d1', deploySteps.slice(2, 5), { tag: '작업' });
@@ -341,6 +355,20 @@ async function shellRun(paneId, sessionId, command, expect) {
     assert.strictEqual(await ssh.runAuto('d2', askSteps, { ask: async () => null }), 'stopped');
     await new Promise((r) => setTimeout(r, 600));
     assert.deepStrictEqual(autoLines, ['sudo ls']);
+
+    // 중단 버튼(stopAuto): 입력해 둔 명령을 실행하지 않고 멈추며, 터미널에 알리고 진행 표시를 지운다
+    autoLines.length = 0;
+    const stopSeen = [];
+    const d2 = await autoOpen('d2', 'plain');
+    const toStop = ssh.runAuto('d2', [{ wait: '', send: 'echo held', masked: false, hold: true }, { wait: '', send: 'echo next', masked: false }],
+      { tag: '작업', onProgress: (p) => stopSeen.push(p && p.state) });
+    assert(await waitUntil(() => stopSeen.includes('hold')), `hold not reached: ${JSON.stringify(stopSeen)}`);
+    ssh.stopAuto('d2');
+    assert.strictEqual(await toStop, 'stopped');
+    assert(d2.status.some((t) => t.includes('남은 단계를 중단했습니다')) && stopSeen.at(-1) === null);
+    await new Promise((r) => setTimeout(r, 600));
+    assert.deepStrictEqual(autoLines, []);
+    ssh.stopAuto('nope');
 
     console.log('11. 닫기');
     ssh.close('p1');

@@ -152,6 +152,12 @@ function registerIpc() {
     if (dp && await confirm(tr`작업 "${dp.name}"을(를) 삭제할까요?`, tr`저장된 비밀값도 함께 지워집니다.`, tr`삭제`, 'warning')) store.deleteDeploy(id);
     return store.publicState();
   });
+  handle('store:deployRuns', (id) => store.getDeployRuns(id));
+  handle('store:clearDeployRuns', async (id) => {
+    const dp = store.getDeploy(id);
+    if (dp && await confirm(tr`작업 "${dp.name}"의 실행 기록을 지울까요?`, '', tr`지우기`, 'warning')) store.clearDeployRuns(id);
+    return store.getDeployRuns(id);
+  });
   handle('store:importSshConfig', () => ({ result: importSshConfig(), state: store.publicState() }));
   handle('store:pickKey', async () => {
     const r = await dialog.showOpenDialog(win, {
@@ -165,7 +171,9 @@ function registerIpc() {
     onStatus: (text) => send('term:status', paneId, text),
     onData: (data) => send('term:data', paneId, data),
     onClose: () => send('term:closed', paneId),
+    onAuto: (p) => send('auto:progress', paneId, p && { ...p, name: tr`자동 입력` }),
   }));
+  on('ssh:autoStop', (paneId) => ssh.stopAuto(paneId));
   on('ssh:input', (paneId, data, binary) => {
     if (typeof data === 'string') ssh.write(paneId, binary ? Buffer.from(data, 'binary') : data);
   });
@@ -220,17 +228,40 @@ function registerIpc() {
     const dp = store.getDeploy(id);
     if (!dp) throw new Error(tr`작업을 찾을 수 없습니다`);
     ssh.checkAuto(paneId);
-    const r = await dialog.showOpenDialog(win, {
-      title: tr`올릴 파일 선택: ${dp.name}`, defaultPath: dp.lastFile || undefined, properties: ['openFile'],
-    });
-    if (r.canceled) return false;
-    const file = r.filePaths[0];
     const steps = store.getDeploySteps(dp);
     if (steps.some((st) => st.send == null && !st.ask)) throw new Error(tr`저장된 비밀값을 읽을 수 없습니다. 작업을 편집해 다시 입력하세요`);
-    deploy.plan(steps, dp.hosts, path.basename(file)); // 올리기 전에 파일 이름부터 검사한다
-    if (!await confirm(tr`"${path.basename(file)}" 을(를) 올리고 작업 "${dp.name}"을(를) 실행할까요?`, deploy.summary(dp, file), tr`실행`)) return false;
-    store.setDeployFile(id, file);
-    const remote = await sftp.put(paneId, file, dp.remoteDir, progress(paneId));
+    let remote = null;
+    // 실행 기록: 어떻게 끝났는지를 남긴다 (기록을 못 남겨도 작업은 그대로 진행한다).
+    const started = Date.now();
+    let fileName = '';
+    let last = null;
+    let total = 0;
+    const record = (result, error) => {
+      try {
+        store.addDeployRun({ id, name: dp.name, at: started, ms: Date.now() - started, file: fileName, hosts: dp.hosts, result, step: last ? last.step : 0, total, error });
+      } catch (e) {
+        console.error('[run-log]', e.message);
+      }
+    };
+    if (dp.upload !== false) {
+      const r = await dialog.showOpenDialog(win, {
+        title: tr`올릴 파일 선택: ${dp.name}`, defaultPath: dp.lastFile || undefined, properties: ['openFile'],
+      });
+      if (r.canceled) return false;
+      const file = r.filePaths[0];
+      deploy.plan(steps, dp.hosts, path.basename(file)); // 올리기 전에 파일 이름부터 검사한다
+      if (!await confirm(tr`"${path.basename(file)}" 을(를) 올리고 작업 "${dp.name}"을(를) 실행할까요?`, deploy.summary(dp, file), tr`실행`)) return false;
+      store.setDeployFile(id, file);
+      fileName = path.basename(file);
+      try {
+        remote = await sftp.put(paneId, file, dp.remoteDir, progress(paneId));
+      } catch (e) {
+        record('upload', e.message);
+        throw e;
+      }
+    } else if (!await confirm(tr`작업 "${dp.name}"을(를) 실행할까요?`, deploy.summary(dp, null), tr`실행`)) {
+      return false;
+    }
     // 저장하지 않는 비밀값은 물음이 나왔을 때 받고, 이번 실행이 끝날 때까지만 메모리에 둔다 (서버가 여러 대여도 한 번만 묻는다).
     const answers = new Map();
     const ask = async (step) => {
@@ -241,8 +272,12 @@ function registerIpc() {
       }
       return answers.get(step.key);
     };
-    ssh.runAuto(paneId, deploy.plan(steps, dp.hosts, remote), { tag: tr`작업`, timeout: deploy.TIMEOUT, doneText: tr`모든 단계를 입력했습니다`, ask })
-      .catch((e) => send('ui:error', tr`작업: ${e.message}`));
+    const planned = deploy.plan(steps, dp.hosts, remote);
+    total = planned.length;
+    ssh.runAuto(paneId, planned, {
+      tag: tr`작업`, name: dp.name, timeout: deploy.TIMEOUT, doneText: tr`모든 단계를 입력했습니다`, ask,
+      onProgress: (p) => { if (p) last = p; send('auto:progress', paneId, p && { ...p, name: dp.name }); },
+    }).then((result) => record(result), (e) => { record('error', e.message); send('ui:error', tr`작업: ${e.message}`); });
     return true;
   });
 
@@ -356,7 +391,7 @@ function buildMenu() {
     {
       label: tr`보기`,
       submenu: [
-        cmd(tr`SFTP 패널`, 'CmdOrCtrl+B', 'sftp'), sep,
+        cmd(tr`왼쪽 사이드바`, 'CmdOrCtrl+Shift+B', 'sidebar'), cmd(tr`SFTP 패널`, 'CmdOrCtrl+B', 'sftp'), sep,
         cmd(tr`글자 크게`, 'CmdOrCtrl+=', 'fontUp'), cmd(tr`글자 작게`, 'CmdOrCtrl+-', 'fontDown'), cmd(tr`기본 글자 크기`, 'CmdOrCtrl+0', 'fontReset'), sep,
         // 언어 이름은 그 언어로 적는다. 한국어 화면에서도 메뉴를 찾을 수 있게 영어를 함께 적는다.
         {
@@ -383,6 +418,8 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 560,
     title: 'SolDeck', backgroundColor: '#1b1c1f',
+    // 기본 제목 줄 대신 화면 맨 윗줄(#titlebar)을 제목 줄로 쓴다. 신호등 버튼은 그 줄의 왼쪽에 놓인다.
+    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 9 },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
@@ -400,6 +437,9 @@ function createWindow() {
     });
     if (answer !== 0) e.preventDefault();
   });
+  // 전체 화면에서는 신호등 버튼이 없으므로 그 자리를 비우지 않게 화면에 알린다.
+  win.on('enter-full-screen', () => send('ui:fullscreen', true));
+  win.on('leave-full-screen', () => send('ui:fullscreen', false));
   win.on('closed', () => {
     ssh.closeAll();
     for (const resolve of pendingPrompts.values()) resolve(null);
