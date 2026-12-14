@@ -21,10 +21,14 @@ before=$(git rev-parse HEAD)
 echo "1/4 최신 소스 받기"
 git pull --ff-only
 after=$(git rev-parse HEAD)
-if [ "$before" = "$after" ] && [ -d "$app" ] && [ "$1" != "--force" ]; then
-  echo "이미 최신입니다 ($(git describe --tags --always)). 그래도 다시 빌드하려면: npm run update -- --force"
+# 받은 것이 없어도, 설치된 앱의 버전이 소스와 다르면 빌드한다 (소스만 먼저 받아 둔 경우).
+want=$(node -p "require('./package.json').version")
+have=$(defaults read "$app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "없음")
+if [ "$before" = "$after" ] && [ "$want" = "$have" ] && [ "$1" != "--force" ]; then
+  echo "이미 최신입니다 ($have). 그래도 다시 빌드하려면: npm run update -- --force"
   exit 0
 fi
+echo "설치된 버전: $have -> 설치할 버전: $want"
 
 echo "2/4 패키지 설치"
 npm install
