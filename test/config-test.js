@@ -57,6 +57,16 @@ try {
   assert.strictEqual(by.nojump.proxyJump, '');
   assert.strictEqual(by.included.host, 'inc.example.com');
   assert.strictEqual(by.included.user, 'inc');
+  // 업데이트 확인: 버전 비교와, GitHub 응답에서 버전과 주소만 골라 받기
+  const update = require('../src/update');
+  assert.strictEqual(update.isNewer('v1.2.0', '1.1.9'), true);
+  assert.strictEqual(update.isNewer('1.1.0', '1.1.0'), false);
+  assert.strictEqual(update.isNewer('1.10.0', '1.9.0'), true);
+  assert.strictEqual(update.isNewer('latest', '1.0.0'), false);
+  assert.deepStrictEqual(update.parseRelease({ tag_name: 'v1.2.3', html_url: 'https://github.com/ChangSol/soldeck/releases/tag/v1.2.3' }),
+    { version: '1.2.3', url: 'https://github.com/ChangSol/soldeck/releases/tag/v1.2.3' });
+  assert.strictEqual(update.parseRelease({ tag_name: 'v1.2.3', html_url: 'https://evil.example/x' }).url, update.PAGE);
+  assert.strictEqual(update.parseRelease({ tag_name: '1.2.3; rm -rf ~' }), null);
   console.log('config-test ALL OK');
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

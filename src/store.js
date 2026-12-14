@@ -218,6 +218,7 @@ function deleteSession(id) {
   const d = load();
   d.sessions = d.sessions.filter((s) => s.id !== id);
   for (const s of d.sessions) if (s.jumpId === id) s.jumpId = null;
+  for (const dp of d.deploys) if (dp.sessionId === id) dp.sessionId = null;
   save();
 }
 
@@ -284,7 +285,12 @@ function saveDeploy(input) {
   // 문구 없이 콜론으로 끝나는 줄마다 보내면, 배포 스크립트의 다른 물음에 비밀번호가 들어가 화면과 로그에 남을 수 있다.
   if (steps.some((st) => st.masked && !st.wait)) throw new Error(tr`비밀값 단계에는 "기다릴 문구"를 적으세요 (예: [sudo]). 그 문구가 나온 물음에만 보냅니다`);
   if (!hosts.length && steps.some((st) => `${st.wait}${st.send}`.includes('{host}'))) throw new Error(tr`{host} 를 쓰려면 대상 서버를 적으세요`);
-  const dp = { id: prev ? prev.id : crypto.randomUUID(), name: str(input?.name, 60) || tr`작업`, remoteDir, hosts, steps, lastFile: prev?.lastFile || '' };
+  // 실행할 세션 (선택). 지정하면 작업을 누를 때 그 세션에 접속부터 한다.
+  // 접속 후 자동 입력으로 터미널이 다른 서버로 넘어가는 세션은 받지 않는다 (파일은 처음 서버에, 명령은 넘어간 서버에 들어가 어긋난다).
+  const session = input?.sessionId ? getSession(input.sessionId) : null;
+  if (input?.sessionId && !session) throw new Error(tr`작업에 지정한 세션을 찾을 수 없습니다`);
+  if (session?.steps?.length) throw new Error(tr`"접속 후 자동 입력"이 있는 세션은 작업에 지정할 수 없습니다. 터미널이 다른 서버로 넘어가면 파일과 명령이 어긋납니다`);
+  const dp = { id: prev ? prev.id : crypto.randomUUID(), name: str(input?.name, 60) || tr`작업`, sessionId: session ? session.id : null, remoteDir, hosts, steps, lastFile: prev?.lastFile || '' };
   if (prev) d.deploys[d.deploys.indexOf(prev)] = dp;
   else if (d.deploys.length >= MAX_DEPLOYS) throw new Error(tr`작업은 ${MAX_DEPLOYS}개까지 저장할 수 있습니다`);
   else d.deploys.push(dp);

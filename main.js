@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, Menu, session, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, session, clipboard, shell, net } = require('electron');
 const { fileURLToPath } = require('url');
 const path = require('path');
 const crypto = require('crypto');
@@ -10,6 +10,7 @@ const sftp = require('./src/sftp');
 const sshconfig = require('./src/sshconfig');
 const deploy = require('./src/deploy');
 const i18n = require('./src/i18n');
+const update = require('./src/update');
 
 const { tr } = i18n;
 
@@ -258,13 +259,64 @@ function registerIpc() {
   });
 }
 
+// ---- 업데이트 확인 ----
+// 메뉴에서 눌렀을 때만 GitHub 에 최신 릴리스 번호를 물어본다. 새 버전이 있으면 업데이트 명령을 알려 줄 뿐, 받거나 설치하지 않는다.
+// (임시 서명 앱이라 Electron 자동 업데이트를 쓸 수 없고, 사용자가 소스에서 다시 빌드한다)
+function sourceDir() {
+  try {
+    return require('./build-info.json').source; // scripts/pack.mjs 가 빌드할 때 적어 넣는다
+  } catch {
+    return __dirname;
+  }
+}
+let checkingUpdate = false;
+async function checkUpdate() {
+  if (checkingUpdate || !win) return;
+  checkingUpdate = true;
+  try {
+    const current = app.getVersion();
+    let release;
+    try {
+      const res = await net.fetch(update.API, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      release = update.parseRelease(await res.json());
+      if (!release) throw new Error(tr`릴리스 정보를 읽을 수 없습니다`);
+    } catch (e) {
+      await dialog.showMessageBox(win, { type: 'warning', message: tr`업데이트를 확인하지 못했습니다`, detail: String(e.message || e), buttons: [tr`확인`] });
+      return;
+    }
+    if (!update.isNewer(release.version, current)) {
+      await dialog.showMessageBox(win, { type: 'info', message: tr`최신 버전입니다 (${current})`, buttons: [tr`확인`] });
+      return;
+    }
+    const dir = sourceDir();
+    const command = `cd ${/^[\w./@:+-]+$/.test(dir) ? dir : `'${dir.replace(/'/g, `'\\''`)}'`} && npm run update`;
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'info',
+      message: tr`새 버전 ${release.version} 이 있습니다 (지금 ${current})`,
+      detail: tr`SolDeck 을 종료한 뒤 터미널에서 아래 명령을 실행하면 업데이트됩니다.\n\n${command}`,
+      buttons: [tr`명령 복사`, tr`릴리스 페이지 열기`, tr`닫기`], defaultId: 0, cancelId: 2,
+    });
+    if (response === 0) clipboard.writeText(command);
+    if (response === 1) shell.openExternal(release.url);
+  } finally {
+    checkingUpdate = false;
+  }
+}
+
 // 단축키는 메뉴에도 보여 준다. 메뉴에서 고르거나 메뉴가 단축키를 가로채면 화면 쪽의 같은 명령을 실행한다.
 // 기본 메뉴의 Cmd+W(창 닫기), Cmd+A(전체 선택), Cmd+=/-/0(화면 확대)은 앱 안의 동작으로 바꿔 쓴다.
 function buildMenu() {
   const cmd = (label, accelerator, name) => ({ label, accelerator, click: () => send('menu:cmd', name) });
   const sep = { type: 'separator' };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { role: 'appMenu' },
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' }, { label: tr`업데이트 확인...`, click: () => checkUpdate() }, sep,
+        { role: 'services' }, sep, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, sep, { role: 'quit' },
+      ],
+    },
     { label: tr`편집`, submenu: [{ role: 'undo' }, { role: 'redo' }, sep, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, cmd(tr`전체 선택`, 'CmdOrCtrl+A', 'selectAll')] },
     { label: tr`세션`, submenu: [cmd(tr`새 세션`, 'CmdOrCtrl+N', 'newSession'), cmd(tr`세션 찾기`, 'CmdOrCtrl+P', 'findSession')] },
     {

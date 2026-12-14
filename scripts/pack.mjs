@@ -1,4 +1,5 @@
 // 앱 번들을 만들고 보안 퓨즈를 설정한다: npm run pack
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packager } from '@electron/packager';
@@ -16,6 +17,8 @@ const [out] = await packager({
   appBundleId: 'local.soldeck.app',
   // 아이콘은 assets/icon.svg 를 고친 뒤 scripts/icon.sh 로 icon.icns 를 다시 만든다.
   icon: path.join(root, 'assets', 'icon.icns'),
+  // "업데이트 확인"이 업데이트 명령을 알려 줄 때 쓰도록, 이 소스 폴더의 위치를 앱 안에 적어 둔다 (이 Mac 에서 만든 앱에만 들어간다).
+  afterCopy: [({ buildPath }) => fs.writeFileSync(path.join(buildPath, 'build-info.json'), JSON.stringify({ source: root }))],
   ignore: [/^\/(dist|test|scripts|assets)($|\/)/, /^\/\.(npmrc|gitignore)$/],
 });
 

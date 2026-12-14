@@ -600,6 +600,34 @@
     "Close",
   "언어":
     "Language",
+  "업데이트 확인...":
+    "Check for Updates...",
+  "릴리스 정보를 읽을 수 없습니다":
+    "Could not read the release information",
+  "업데이트를 확인하지 못했습니다":
+    "Could not check for updates",
+  "최신 버전입니다 ({0})":
+    "You are up to date ({0})",
+  "새 버전 {0} 이 있습니다 (지금 {1})":
+    "Version {0} is available (you have {1})",
+  "SolDeck 을 종료한 뒤 터미널에서 아래 명령을 실행하면 업데이트됩니다.\n\n{0}":
+    "Quit SolDeck, then run this command in a terminal to update.\n\n{0}",
+  "명령 복사":
+    "Copy Command",
+  "릴리스 페이지 열기":
+    "Open Release Page",
+  "실행할 세션":
+    "Session to run in",
+  "지정하면 작업을 누를 때 이 세션에 접속부터 하고 그 터미널에서 실행합니다.":
+    "If set, clicking the task first connects to this session and runs in that terminal.",
+  "지정 안 함 (지금 선택된 터미널에서 실행)":
+    "Not set (run in the currently selected terminal)",
+  "작업에 지정한 세션을 찾을 수 없습니다":
+    "The session set for this task was not found",
+  "\"접속 후 자동 입력\"이 있는 세션은 작업에 지정할 수 없습니다. 터미널이 다른 서버로 넘어가면 파일과 명령이 어긋납니다":
+    "A session with \"Auto input after connecting\" cannot be set for a task. If the terminal moves to another server, the file and the commands end up on different servers",
+  "세션: {0}\n":
+    "Session: {0}\n",
   };
 
   const LANGS = { ko: '한국어', en: 'English' };

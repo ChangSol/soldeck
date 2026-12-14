@@ -344,7 +344,7 @@ $('#snippetForm').addEventListener('submit', async (e) => {
 // ---------- 작업 (파일 올리고 명령 실행) ----------
 function renderDeploys() {
   const nodes = S.deploys.map((dp) => h('div', {
-    class: 'node snippet', title: `${dp.hosts.length ? tr`대상: ${dp.hosts.join(', ')}\n` : ''}${dp.steps.map((st) => (st.masked ? tr`(비밀값)` : st.send)).join('\n')}`,
+    class: 'node snippet', title: `${sessionById(dp.sessionId) ? tr`세션: ${sessionById(dp.sessionId).name}\n` : ''}${dp.hosts.length ? tr`대상: ${dp.hosts.join(', ')}\n` : ''}${dp.steps.map((st) => (st.masked ? tr`(비밀값)` : st.send)).join('\n')}`,
     onclick: () => runDeploy(dp),
     oncontextmenu: (e) => menu(e, [
       { label: tr`현재 터미널에서 실행`, icon: 'task', hot: 'Enter', run: () => runDeploy(dp) },
@@ -357,9 +357,22 @@ function renderDeploys() {
 }
 
 // 파일 선택, 확인, 업로드, 단계 입력은 모두 메인 프로세스가 한다. 비밀값은 화면으로 오지 않는다.
-function runDeploy(dp) {
-  const pane = activePane();
-  if (pane?.state !== 'ready') return toast(tr`연결된 터미널이 없습니다. 파일을 올릴 서버(베스천) 세션을 먼저 여세요`, true);
+// 세션을 지정한 작업은 그 세션의 터미널에서 돌린다. 지금 선택된 터미널이 그 세션이 아니면 새 탭으로 접속부터 한다.
+async function runDeploy(dp) {
+  let pane = activePane();
+  if (dp.sessionId) {
+    const s = sessionById(dp.sessionId);
+    if (!s) return toast(tr`작업에 지정한 세션을 찾을 수 없습니다`, true);
+    if (s.steps?.length) return toast(tr`"접속 후 자동 입력"이 있는 세션은 작업에 지정할 수 없습니다. 터미널이 다른 서버로 넘어가면 파일과 명령이 어긋납니다`, true);
+    if (pane?.sessionId !== s.id || pane.state !== 'ready') {
+      openTab([s.id]);
+      pane = activePane();
+      // 접속에 실패하면 이유가 그 터미널에 찍힌다.
+      if (!await paneReady(pane)) return;
+    }
+  } else if (pane?.state !== 'ready') {
+    return toast(tr`연결된 터미널이 없습니다. 파일을 올릴 서버(베스천) 세션을 먼저 여세요`, true);
+  }
   api.deploy.run(pane.id, dp.id).then(focusActive, fail);
 }
 
@@ -371,6 +384,11 @@ function editDeploy(dp) {
   $('#deployErr').textContent = '';
   form.reset();
   form.elements.name.value = dp?.name || '';
+  form.elements.sessionId.replaceChildren(
+    h('option', { value: '' }, tr`지정 안 함 (지금 선택된 터미널에서 실행)`),
+    ...S.sessions.filter((x) => !x.steps?.length || x.id === dp?.sessionId).map((x) => h('option', { value: x.id }, `${x.folder ? `${x.folder}/` : ''}${x.name}  (${x.host})`)),
+  );
+  form.elements.sessionId.value = dp?.sessionId || '';
   form.elements.remoteDir.value = dp?.remoteDir || '';
   form.elements.hosts.value = (dp?.hosts || []).join(', ');
   // 새 작업은 흔한 흐름을 예시로 채워 둔다 (파일 복사 -> 대상 서버 접속 -> 배포 스크립트 -> 돌아오기).
@@ -397,7 +415,7 @@ $('#deployForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
   try {
-    applyState(await api.store.saveDeploy({ id: editingDeploy, name: f.name.value, remoteDir: f.remoteDir.value, hosts: f.hosts.value, steps: readSteps('#deployStepList') }));
+    applyState(await api.store.saveDeploy({ id: editingDeploy, name: f.name.value, sessionId: f.sessionId.value, remoteDir: f.remoteDir.value, hosts: f.hosts.value, steps: readSteps('#deployStepList') }));
     $('#deployDlg').close();
   } catch (err) {
     $('#deployErr').textContent = errMsg(err);
@@ -591,7 +609,7 @@ function createPane(sessionId) {
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  const pane = { id, sessionId, name: s.name, el, termEl, stateEl, term, fit, state: 'new', opened: false, cwd: '', termCwd: '', cwdTimer: 0, copyTimer: 0, log: [], tab: null, raf: 0 };
+  const pane = { id, sessionId, name: s.name, el, termEl, stateEl, term, fit, state: 'new', opened: false, cwd: '', termCwd: '', cwdTimer: 0, copyTimer: 0, log: [], tab: null, raf: 0, waiters: [] };
   term.attachCustomKeyEventHandler((e) => {
     const seq = editKey(e);
     if (!seq) return true;
@@ -653,6 +671,7 @@ function setPaneState(pane, state) {
   pane.state = state;
   pane.stateEl.className = `pane-state ${state}`;
   pane.stateEl.textContent = stateText(state);
+  if (state === 'ready' || state === 'closed') for (const done of pane.waiters.splice(0)) done(state === 'ready');
   renderTree();
   if (activePane() === pane) sftpSync(true);
 }
@@ -694,6 +713,12 @@ api.on('term:closed', (paneId) => {
   if (!pane) return;
   pane.term.writeln(tr`\r\n\x1b[33m[연결 종료]\x1b[0m \x1b[90mEnter 키를 누르면 다시 접속합니다.\x1b[0m`);
   setPaneState(pane, 'closed');
+});
+
+// 접속이 끝날 때까지 기다린다. 접속되면 true, 실패하거나 창을 닫으면 false.
+const paneReady = (pane) => new Promise((resolve) => {
+  if (pane.state === 'ready') resolve(true);
+  else pane.waiters.push(resolve);
 });
 
 function setActivePane(id) {
@@ -841,6 +866,7 @@ function closePane(id) {
   clearTimeout(pane.copyTimer);
   clearTimeout(pane.cwdTimer);
   pane.ro.disconnect();
+  for (const done of pane.waiters.splice(0)) done(false);
   pane.term.dispose();
   pane.el.remove();
   S.panes.delete(id);

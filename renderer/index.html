@@ -136,6 +136,7 @@
   <form id="deployForm" autocomplete="off">
     <h3 id="deployDlgTitle">작업</h3>
     <label>이름<input name="name" placeholder="예: API 서버 배포"></label>
+    <label title="지정하면 작업을 누를 때 이 세션에 접속부터 하고 그 터미널에서 실행합니다.">실행할 세션<select name="sessionId"></select></label>
     <label>파일을 올릴 폴더 (접속한 서버, 예: 베스천)<input name="remoteDir" spellcheck="false" placeholder="비우면 홈 폴더"></label>
     <label>대상 서버<input name="hosts" spellcheck="false" placeholder="예: was01, was02 (여러 대면 쉼표로 구분)"></label>
     <div class="steps">

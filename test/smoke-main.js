@@ -1,6 +1,6 @@
 'use strict';
 // ui-smoke.js 가 Electron 의 진입점으로 실행한다. 앱 본체(main.js)에는 테스트 코드를 두지 않는다.
-const { app, dialog, clipboard, Menu } = require('electron');
+const { app, dialog, clipboard, Menu, net, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -22,6 +22,12 @@ dialog.showOpenDialog = async () => ({ canceled: false, filePaths: openAnswer })
 // 클립보드는 실제 시스템 클립보드 대신 기록만 한다 (테스트가 사용자의 클립보드를 덮어쓰지 않게).
 const clips = [];
 clipboard.writeText = (text) => { clips.push(text); };
+
+// 업데이트 확인은 실제로 GitHub 에 묻지 않고 정해 둔 답을 돌려준다. 바깥 페이지도 열지 않는다.
+let latestRelease = { tag_name: 'v999.0.0', html_url: 'https://github.com/ChangSol/soldeck/releases/tag/v999.0.0' };
+const fetched = [];
+net.fetch = async (url) => { fetched.push(url); return { ok: true, status: 200, json: async () => latestRelease }; };
+shell.openExternal = async () => {};
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -271,6 +277,16 @@ async function run(win) {
   openAnswer = [path.join(T.tmp, 'back')];
   fs.writeFileSync(path.join(T.tmp, 'smoke-deploy-run.png'), (await win.webContents.capturePage()).toPNG());
 
+  // F5. 세션을 지정한 작업: 다른 터미널을 보고 있어도 누르면 그 세션에 접속부터 하고 거기서 실행한다
+  R.deploySessionRejected = await js(`api.store.saveDeploy({ name: 'x', sessionId: __sid('auto'), steps: [{ send: 'ls' }] }).then(() => false, (e) => /자동 입력/.test(e.message))`);
+  await js(`api.store.saveDeploy({ name: 'sess-test', sessionId: __sid('dev-2'), remoteDir: ${JSON.stringify(remote)}, steps: [{ wait: ${JSON.stringify(promptEnd)}, send: 'echo auto-conn-$((4+5)) {name}' }] }).then(applyState)`);
+  openAnswer = [path.join(T.tmp, 'local', 'drop.txt')];
+  const tabsBefore = await js(`S.tabs.length`);
+  await js(`[...document.querySelectorAll('#deploys .snippet')].find((n) => n.textContent.includes('sess-test')).click(); true`);
+  R.deploySession = await until(`S.tabs.length === ${tabsBefore + 1} && activePane().name === 'dev-2' && ${flat}.includes('auto-conn-9 drop.txt')`, 15000);
+  openAnswer = [path.join(T.tmp, 'back')];
+  await js(`closeTab(S.activeTab); true`);
+
   // G. 저장된 비밀번호로 접속 / 틀린 비밀번호
   await js(`openTab([__sid('pw-saved')]); true`);
   R.pwSaved = await until(`__panes('pw-saved')[0]?.state === 'ready' && __screen(__panes('pw-saved')[0]).includes('PWSHELL alice')`);
@@ -344,6 +360,18 @@ async function run(win) {
   findMenu('한국어').click();
   R.langBack = await until(`document.querySelector('#btnNewSession').textContent === '+ 세션'`, 3000) && !!findMenu('보기')
     && await js(`api.store.get().then((st) => st.lang === 'ko')`);
+
+  // K4. 업데이트 확인: 누르기 전에는 아무 데도 묻지 않고, 새 버전이 있으면 업데이트 명령을 알려 준다. 같거나 낮으면 최신이라고 알린다
+  const askedBefore = fetched.length;
+  boxAnswer = () => 0;
+  findMenu('업데이트 확인...').click();
+  await wait(500);
+  R.updateCheck = askedBefore === 0 && fetched.length === 1 && fetched[0] === 'https://api.github.com/repos/ChangSol/soldeck/releases/latest'
+    && boxes.some((m) => m.includes('새 버전 999.0.0')) && clips.at(-1).endsWith('&& npm run update');
+  latestRelease = { tag_name: 'v0.0.1' };
+  findMenu('업데이트 확인...').click();
+  await wait(500);
+  R.updateLatest = boxes.some((m) => m.includes('최신 버전입니다'));
 
   // L. 분할 창 닫기, 연결 중 창 닫기 확인
   const before = await js(`S.panes.size`);
