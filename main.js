@@ -1,6 +1,7 @@
 'use strict';
 const { app, BrowserWindow, ipcMain, dialog, Menu, session, clipboard, shell, net } = require('electron');
 const { fileURLToPath } = require('url');
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
@@ -269,6 +270,27 @@ function sourceDir() {
     return __dirname;
   }
 }
+const shq = (p) => (/^[\w./@:+-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
+
+// "지금 업데이트": 터미널 창에서 업데이트 명령을 돌리고 앱은 종료한다. 명령이 앱 종료를 기다렸다가 빌드, 교체하고 다시 연다.
+// 실행하는 것은 이 Mac 의 소스 폴더에 있는 scripts/update.sh 하나뿐이다 (사용자가 직접 치는 npm run update 와 같다).
+let updating = false;
+async function startUpdate(dir) {
+  const n = ssh.count();
+  if (n > 0 && !await confirm(tr`연결된 세션 ${n}개가 끊깁니다. 업데이트를 시작할까요?`, '', tr`지금 업데이트`, 'warning')) return;
+  const file = path.join(app.getPath('temp'), 'soldeck-update.command');
+  fs.writeFileSync(file, `#!/bin/sh\ncd ${shq(dir)} && sh scripts/update.sh --wait --open\n`, { mode: 0o700 });
+  fs.chmodSync(file, 0o700);
+  const failed = await shell.openPath(file);
+  if (failed) {
+    await dialog.showMessageBox(win, { type: 'warning', message: tr`업데이트를 시작하지 못했습니다`, detail: failed, buttons: [tr`확인`] });
+    return;
+  }
+  updating = true;
+  ssh.closeAll();
+  app.quit();
+}
+
 let checkingUpdate = false;
 async function checkUpdate() {
   if (checkingUpdate || !win) return;
@@ -290,15 +312,16 @@ async function checkUpdate() {
       return;
     }
     const dir = sourceDir();
-    const command = `cd ${/^[\w./@:+-]+$/.test(dir) ? dir : `'${dir.replace(/'/g, `'\\''`)}'`} && npm run update`;
+    const command = `cd ${shq(dir)} && npm run update`;
     const { response } = await dialog.showMessageBox(win, {
       type: 'info',
       message: tr`새 버전 ${release.version} 이 있습니다 (지금 ${current})`,
-      detail: tr`SolDeck 을 종료한 뒤 터미널에서 아래 명령을 실행하면 업데이트됩니다.\n\n${command}`,
-      buttons: [tr`명령 복사`, tr`릴리스 페이지 열기`, tr`닫기`], defaultId: 0, cancelId: 2,
+      detail: tr`"지금 업데이트"를 누르면 SolDeck 을 종료하고, 터미널 창에서 최신 소스 받기, 빌드, 설치를 한 뒤 다시 엽니다.\n\n직접 하려면 SolDeck 을 종료하고 터미널에서 아래 명령을 실행합니다.\n${command}`,
+      buttons: [tr`지금 업데이트`, tr`명령 복사`, tr`릴리스 페이지 열기`, tr`닫기`], defaultId: 0, cancelId: 3,
     });
-    if (response === 0) clipboard.writeText(command);
-    if (response === 1) shell.openExternal(release.url);
+    if (response === 0) await startUpdate(dir);
+    if (response === 1) clipboard.writeText(command);
+    if (response === 2) shell.openExternal(release.url);
   } finally {
     checkingUpdate = false;
   }
@@ -370,7 +393,7 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('close', (e) => {
     const n = ssh.count();
-    if (n === 0) return;
+    if (n === 0 || updating) return;
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', message: tr`연결된 세션이 ${n}개 있습니다. 종료할까요?`,
       buttons: [tr`종료`, tr`취소`], defaultId: 1, cancelId: 1,

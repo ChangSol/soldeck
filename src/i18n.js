@@ -610,8 +610,14 @@
     "You are up to date ({0})",
   "새 버전 {0} 이 있습니다 (지금 {1})":
     "Version {0} is available (you have {1})",
-  "SolDeck 을 종료한 뒤 터미널에서 아래 명령을 실행하면 업데이트됩니다.\n\n{0}":
-    "Quit SolDeck, then run this command in a terminal to update.\n\n{0}",
+  "\"지금 업데이트\"를 누르면 SolDeck 을 종료하고, 터미널 창에서 최신 소스 받기, 빌드, 설치를 한 뒤 다시 엽니다.\n\n직접 하려면 SolDeck 을 종료하고 터미널에서 아래 명령을 실행합니다.\n{0}":
+    "\"Update Now\" quits SolDeck, then pulls the latest source, builds, and installs in a Terminal window, and reopens the app.\n\nTo do it yourself, quit SolDeck and run this command in a terminal.\n{0}",
+  "지금 업데이트":
+    "Update Now",
+  "연결된 세션 {0}개가 끊깁니다. 업데이트를 시작할까요?":
+    "{0} connected sessions will be closed. Start the update?",
+  "업데이트를 시작하지 못했습니다":
+    "Could not start the update",
   "명령 복사":
     "Copy Command",
   "릴리스 페이지 열기":

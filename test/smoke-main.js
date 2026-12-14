@@ -28,6 +28,10 @@ let latestRelease = { tag_name: 'v999.0.0', html_url: 'https://github.com/ChangS
 const fetched = [];
 net.fetch = async (url) => { fetched.push(url); return { ok: true, status: 200, json: async () => latestRelease }; };
 shell.openExternal = async () => {};
+// "지금 업데이트"는 터미널을 띄우거나 앱을 끄지 않고, 무엇을 실행하려 했는지만 기록한다.
+const opened = [];
+let quitCalls = 0;
+shell.openPath = async (p) => { opened.push(fs.readFileSync(p, 'utf8')); return ''; };
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -363,7 +367,7 @@ async function run(win) {
 
   // K4. 업데이트 확인: 누르기 전에는 아무 데도 묻지 않고, 새 버전이 있으면 업데이트 명령을 알려 준다. 같거나 낮으면 최신이라고 알린다
   const askedBefore = fetched.length;
-  boxAnswer = () => 0;
+  boxAnswer = (o) => Math.max(0, (o.buttons || []).indexOf('명령 복사'));
   findMenu('업데이트 확인...').click();
   await wait(500);
   R.updateCheck = askedBefore === 0 && fetched.length === 1 && fetched[0] === 'https://api.github.com/repos/ChangSol/soldeck/releases/latest'
@@ -385,6 +389,16 @@ async function run(win) {
   await js(`activateTab(S.tabs[0].id); true`);
   await wait(500);
   fs.writeFileSync(path.join(T.tmp, 'smoke.png'), (await win.webContents.capturePage()).toPNG());
+  // "지금 업데이트": 연결된 세션이 있으면 끊긴다고 확인받고, 업데이트 명령을 터미널로 넘긴 뒤 앱을 끈다
+  // (세션을 모두 끊고 앱을 끄는 동작이라 맨 마지막에 확인한다)
+  latestRelease = { tag_name: 'v999.0.0' };
+  const realQuit = app.quit;
+  app.quit = () => { quitCalls++; };
+  boxAnswer = () => 0;
+  findMenu('업데이트 확인...').click();
+  await wait(800);
+  app.quit = realQuit;
+  R.updateNow = boxes.some((m) => m.includes('끊깁니다')) && opened.length === 1 && /^#!\/bin\/sh\ncd .+ && sh scripts\/update\.sh --wait --open\n$/.test(opened[0]) && quitCalls === 1;
   R.rendererErrors = logs;
   return R;
 }

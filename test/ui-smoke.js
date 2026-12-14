@@ -67,7 +67,7 @@ const EXPECT = {
   jumpCycleRejected: true, devReady: true, hostKeyDialogs: 1, broadcast: true, soloOnlyOne: 1, editKeys: true, sftpOpenByDefault: true, sftpCd: true,
   dropUpload: true, download: true, followCwd: true, followOff: true, followBackOn: true, opLog: true, snippetDefaults: true, snippetNeedsFile: true, snippetControlChar: true, snippetNotRun: true, snippetRun: true, pwSaved: true, pwBad: true, pwAsk: true, pwAskRemembered: true, otp: true,
   hostKeyChangedBlocked: true, clearPassword: true, stepSecretHidden: true, stepRejected: true, stepDialog: true, autoSteps: true, closePane: true, closeConfirm: true,
-  foldSidebar: true, paneMenu: true, contextMenu: true, menuHotKey: true, langEnglish: true, langBack: true, updateCheck: true, updateLatest: true,
+  foldSidebar: true, paneMenu: true, contextMenu: true, menuHotKey: true, langEnglish: true, langBack: true, updateCheck: true, updateNow: true, updateLatest: true,
   deployHostRejected: true, deployWaitRequired: true, deployAskNotStored: true, deploySecretHidden: true, deployDialog: true, deployRun: true, deployHold: true, deployDone: true, deploySessionRejected: true, deploySession: true,
   autoCopy: true, paneMove: true, fontSize: true, clearKey: true, tabCycle: true, findSession: true,
 };

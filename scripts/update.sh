@@ -7,8 +7,27 @@ app="/Applications/SolDeck.app"
 built="$root/dist/SolDeck-darwin-arm64/SolDeck.app"
 cd "$root"
 
-if pgrep -f "$app/Contents/MacOS/SolDeck" >/dev/null 2>&1; then
+# --force: 이미 최신이어도 다시 빌드. --wait: 앱이 종료되기를 기다림. --open: 끝나면 앱을 다시 엶 (앱의 "지금 업데이트"가 둘을 쓴다)
+force=; wait_quit=; open_after=
+for arg in "$@"; do
+  case "$arg" in
+    --force) force=1 ;;
+    --wait) wait_quit=1 ;;
+    --open) open_after=1 ;;
+  esac
+done
+running() { pgrep -f "$app/Contents/MacOS/SolDeck" >/dev/null 2>&1; }
+# 중간에 실패하면, 앱에서 시작한 업데이트는 원래 있던 앱을 다시 열어 준다.
+trap 'code=$?; if [ "$code" -ne 0 ] && [ -n "$open_after" ] && [ -d "$app" ]; then echo "업데이트하지 못했습니다. 기존 앱을 다시 엽니다."; open "$app"; fi' EXIT
+
+if running && [ -n "$wait_quit" ]; then
+  echo "SolDeck 이 종료되기를 기다립니다..."
+  n=0
+  while running && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+fi
+if running; then
   echo "SolDeck 이 실행 중입니다. 종료한 뒤 다시 실행하세요. (열린 세션이 끊기지 않게 여기서 멈춥니다)"
+  open_after=
   exit 1
 fi
 if [ -n "$(git status --porcelain)" ]; then
@@ -24,8 +43,9 @@ after=$(git rev-parse HEAD)
 # 받은 것이 없어도, 설치된 앱의 버전이 소스와 다르면 빌드한다 (소스만 먼저 받아 둔 경우).
 want=$(node -p "require('./package.json').version")
 have=$(defaults read "$app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "없음")
-if [ "$before" = "$after" ] && [ "$want" = "$have" ] && [ "$1" != "--force" ]; then
+if [ "$before" = "$after" ] && [ "$want" = "$have" ] && [ -z "$force" ]; then
   echo "이미 최신입니다 ($have). 그래도 다시 빌드하려면: npm run update -- --force"
+  if [ -n "$open_after" ]; then open "$app"; fi
   exit 0
 fi
 echo "설치된 버전: $have -> 설치할 버전: $want"
@@ -47,3 +67,7 @@ cp -R "$built" /Applications/
 
 echo "완료: $(git describe --tags --always) 를 설치했습니다."
 echo "다시 빌드한 앱이라 첫 실행 때 Keychain 접근을 묻습니다. \"항상 허용\"을 누르면 저장된 세션이 그대로 열립니다."
+if [ -n "$open_after" ]; then
+  open "$app"
+  echo "SolDeck 을 다시 열었습니다. 이 창은 닫아도 됩니다."
+fi
