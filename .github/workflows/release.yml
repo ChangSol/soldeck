@@ -1,0 +1,67 @@
+# 릴리스 자동 생성.
+# package.json 의 버전과 같은 태그(v버전)가 올라와 있고 release-notes/버전.md 가 있으면, 그 내용으로 GitHub 릴리스를 만들어 공개한다.
+# 릴리스가 공개되어야 앱의 "업데이트 확인"에 잡힌다. 이미 있는 릴리스는 건드리지 않는다.
+# 바깥 액션은 쓰지 않고, 러너에 들어 있는 gh 와 이 저장소 토큰(contents: write)만 쓴다.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths: ['release-notes/**']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      REF_TYPE: ${{ github.ref_type }}
+      REF_NAME: ${{ github.ref_name }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Publish the release described in release-notes
+        run: |
+          set -euo pipefail
+          raw() { gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/$1?ref=$SHA"; }
+
+          version=$(raw package.json | jq -r .version)
+          case "$version" in
+            ''|*[!0-9.]*) echo "unexpected version in package.json: $version"; exit 1 ;;
+          esac
+          tag="v$version"
+
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "$tag" ]; then
+            echo "pushed tag $REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            echo "release $tag already exists, nothing to do"
+            exit 0
+          fi
+          if ! gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "tag $tag is not pushed yet, nothing to publish"
+            exit 0
+          fi
+          if ! raw "release-notes/$version.md" > notes.md; then
+            echo "release-notes/$version.md is missing"
+            exit 1
+          fi
+
+          # 첫 줄은 제목("# 제목"), 나머지는 본문이다.
+          title=$(head -n 1 notes.md | sed 's/^#* *//')
+          if [ -z "$title" ]; then
+            echo "the first line of release-notes/$version.md must be the title"
+            exit 1
+          fi
+          tail -n +2 notes.md | sed '/./,$!d' > body.md
+
+          gh release create "$tag" --repo "$REPO" --title "$title" --notes-file body.md --verify-tag
