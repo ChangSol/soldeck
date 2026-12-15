@@ -106,6 +106,13 @@ function normSteps(input, prev, deploy = false) {
     const src = prev?.steps?.find((p) => p.id === raw?.copyOf);
     const send = String(raw?.send ?? '').replace(/[\r\n]+/g, '').slice(0, 2000);
     const step = { id: old ? old.id : crypto.randomUUID(), wait: str(raw?.wait, 200), send: '', masked: !!raw?.masked };
+    // 출력 확인(작업 전용): 보내는 것 없이, 앞 명령의 출력에 그 문구가 나오는지만 본다.
+    if (deploy && raw?.expect) {
+      if (!step.wait) throw new Error(tr`출력 확인 단계에는 찾을 문구를 적으세요 (예: 기동 완료)`);
+      if (!out.length) throw new Error(tr`출력 확인은 첫 단계로 둘 수 없습니다. 출력을 낼 명령 뒤에 두세요`);
+      out.push({ id: step.id, wait: step.wait, send: '', masked: false, expect: true });
+      continue;
+    }
     if (step.masked) {
       if (deploy && raw?.ask) step.ask = true;
       else if (send) step.enc = enc(send);
@@ -125,7 +132,7 @@ function normSteps(input, prev, deploy = false) {
 // -> [{ wait, send, masked, hold, ask }]. 복호화할 수 없는 비밀값과 매번 묻는 비밀값은 send 가 null 이다.
 function plainSteps(steps) {
   return (steps || []).map((st) => {
-    if (!st.masked) return { wait: st.wait, send: st.send, masked: false, hold: !!st.hold };
+    if (!st.masked) return { wait: st.wait, send: st.send, masked: false, hold: !!st.hold, expect: !!st.expect };
     if (st.ask) return { wait: st.wait, send: null, masked: true, hold: false, ask: true };
     let send = null;
     try {
@@ -307,7 +314,7 @@ function saveDeploy(input) {
 // ---- 작업 실행 기록 ----
 // 언제 어떤 작업을 돌렸고 어떻게 끝났는지를 남긴다 (다른 데이터와 같이 암호화해 저장). 명령의 출력이나 비밀값은 남기지 않는다.
 const MAX_RUNS = 300;
-const RESULTS = ['done', 'stopped', 'rejected', 'timeout', 'error', 'upload'];
+const RESULTS = ['done', 'stopped', 'rejected', 'timeout', 'nomatch', 'error', 'upload'];
 function addDeployRun(run) {
   const d = load();
   d.runs.push({
@@ -324,6 +331,35 @@ function clearDeployRuns(id) {
   const d = load();
   d.runs = d.runs.filter((r) => r.id !== id);
   save();
+}
+
+// 작업 복제. 저장된 비밀값(암호문)도 그대로 이어받는다. 실행 기록과 마지막 파일은 옮기지 않는다.
+function duplicateDeploy(id) {
+  const d = load();
+  const src = getDeploy(id);
+  if (!src) throw new Error(tr`작업을 찾을 수 없습니다`);
+  if (d.deploys.length >= MAX_DEPLOYS) throw new Error(tr`작업은 ${MAX_DEPLOYS}개까지 저장할 수 있습니다`);
+  const copy = { ...src, hosts: [...src.hosts], steps: src.steps.map((st) => ({ ...st, id: crypto.randomUUID() })), id: crypto.randomUUID(), name: str(tr`${src.name} (복사)`, 60), lastFile: '' };
+  d.deploys.splice(d.deploys.indexOf(src) + 1, 0, copy);
+  save();
+  return copy;
+}
+
+// 내보내기용: 작업 설정만 뽑는다. 비밀값은 암호문도 넣지 않고, 실행할 세션은 이름만 넣는다 (가져올 때 같은 이름의 세션에 잇는다).
+function exportDeploys(ids) {
+  const d = load();
+  const pick = Array.isArray(ids) ? d.deploys.filter((dp) => ids.includes(dp.id)) : d.deploys;
+  return pick.map((dp) => ({
+    name: dp.name,
+    session: getSession(dp.sessionId)?.name || '',
+    upload: dp.upload !== false,
+    remoteDir: dp.remoteDir || '',
+    hosts: [...dp.hosts],
+    steps: dp.steps.map((st) => {
+      const kind = st.expect ? 'expect' : st.masked ? (st.ask ? 'ask' : 'secret') : (st.hold ? 'hold' : 'cmd');
+      return { kind, send: kind === 'cmd' || kind === 'hold' ? st.send : '', wait: st.wait || '' };
+    }),
+  }));
 }
 
 function deleteDeploy(id) {
@@ -359,5 +395,5 @@ function setKnownHost(id, fp) {
 module.exports = {
   load, resetWithBackup, publicState, getSession, getSecret, getLoginSteps, saveSession, duplicateSession, deleteSession,
   addFolder, deleteFolder, saveSnippet, deleteSnippet, getSnippet, getKnownHost, setKnownHost,
-  saveDeploy, deleteDeploy, getDeploy, getDeploySteps, setDeployFile, getLang, setLang, addDeployRun, getDeployRuns, clearDeployRuns,
+  saveDeploy, duplicateDeploy, exportDeploys, deleteDeploy, getDeploy, getDeploySteps, setDeployFile, getLang, setLang, addDeployRun, getDeployRuns, clearDeployRuns,
 };

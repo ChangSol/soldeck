@@ -8,7 +8,7 @@ const TIMEOUT = 15 * 60 * 1000; // 앞 명령(파일 복사, 배포 스크립트
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const quote = (p) => (/^[\w./@:+-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 
-// steps: [{ wait, send, masked, hold }] (비밀값은 복호화된 상태) -> runAuto 에 넘길 단계 목록
+// steps: [{ wait, send, masked, hold, expect }] (비밀값은 복호화된 상태) -> runAuto 에 넘길 단계 목록
 function plan(steps, hosts, remoteFile) {
   // 파일 이름에 제어 문자(줄바꿈, Ctrl+C 등)가 있으면 터미널에 넣는 순간 따옴표를 벗어나 명령으로 실행될 수 있다.
   // remoteFile 이 없으면 파일을 올리지 않는 작업이다 ({file}, {name} 은 저장할 때 이미 막는다).
@@ -36,7 +36,7 @@ function summary(dp, localFile) {
     dp.hosts.length ? tr`반복할 서버 (${dp.hosts.length}대, 차례로): ${dp.hosts.join(', ')}` : null,
     '',
     dp.hosts.length > 1 ? tr`서버마다 터미널에 입력할 내용:` : tr`터미널에 입력할 내용:`,
-    ...dp.steps.map((st, i) => `  ${i + 1}. ${st.masked ? (st.ask ? tr`(비밀값, 그때 물어봄)` : tr`(비밀값)`) : st.send}${st.hold ? tr`   <- 입력만 하고 Enter 는 직접` : ''}`),
+    ...dp.steps.map((st, i) => `  ${i + 1}. ${st.expect ? tr`(출력에 "${st.wait}" 가 나오는지 확인)` : st.masked ? (st.ask ? tr`(비밀값, 그때 물어봄)` : tr`(비밀값)`) : st.send}${st.hold ? tr`   <- 입력만 하고 Enter 는 직접` : ''}`),
     '',
     tr`터미널이 접속한 서버의 셸 프롬프트에 있어야 합니다. 진행 중에 키를 누르면 남은 단계를 중단합니다.`,
   ];

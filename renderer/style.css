@@ -231,8 +231,14 @@ dialog {
   background: var(--panel); color: var(--text); border: 1px solid #484b53; border-radius: 10px;
   padding: 18px 20px; width: 420px; box-shadow: 0 16px 48px rgba(0, 0, 0, .5);
 }
+dialog:not(:modal) { position: fixed; margin: 0; inset: auto; max-height: calc(100vh - 16px); overflow: auto; }
+dialog { -webkit-app-region: no-drag; }
 dialog::backdrop { background: rgba(0, 0, 0, .45); }
-dialog h3 { margin: 0 0 12px; font-size: 15px; word-break: break-all; }
+dialog h3 { margin: 0 0 12px; padding-right: 26px; font-size: 15px; word-break: break-all; }
+dialog h3.dlg-handle { cursor: move; user-select: none; }
+dialog .dlg-x { position: absolute; top: 12px; right: 12px; padding: 3px 5px; line-height: 0; background: none; border-color: transparent; color: var(--dim); }
+dialog .dlg-x:hover { color: var(--text); background: var(--panel2); }
+dialog .dlg-x .ic { margin: 0; }
 dialog form { display: flex; flex-direction: column; gap: 9px; }
 dialog label { display: flex; flex-direction: column; gap: 4px; color: var(--dim); font-size: 12px; }
 dialog .row { display: flex; gap: 8px; align-items: flex-end; }
@@ -271,6 +277,9 @@ dialog .step input.step-send { flex: 1.6; }
 dialog .step select.step-kind { flex: none; width: 158px; padding: 5px 6px; }
 dialog #stepList .step select.step-kind { width: 92px; }
 dialog .step.secret input.step-send { border-style: dashed; }
+#btnTaskFile { padding: 3px 6px; }
+#btnTaskFile .ic { margin: 0; }
+dialog .step.expect input.step-send { border-style: dotted; opacity: .6; }
 dialog .step-num { flex: none; width: 16px; text-align: right; color: var(--dim); font-size: 11px; }
 dialog .step-num::before { content: counter(step); }
 dialog #stepList, dialog .step-list { counter-reset: step; }
@@ -321,3 +330,28 @@ dialog .step.dragging { opacity: .45; }
   margin: 8px 0 10px; padding: 8px 10px; height: 52vh; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
   font: 12px Menlo, Monaco, monospace; line-height: 1.5; white-space: pre-wrap; word-break: break-all; user-select: text; -webkit-user-select: text;
 }
+
+/* ---------- 앱 밖으로 꺼낸 대화상자 창 ---------- */
+/* popped: 꺼낸 창 안에서의 모양. 창을 가득 채우고, 맨 위 제목 띠(h3)가 창을 끄는 손잡이다 (신호등 버튼 자리만큼 왼쪽을 비운다). */
+/* measure: 창을 열기 전에 앱 화면에서 보이지 않게 그려 크기만 잰다. */
+body.popout { background: var(--panel); overflow: hidden; }
+dialog.popped {
+  position: static; margin: 0; padding: 0 20px 18px; width: 100%; height: 100%; max-width: none; max-height: none;
+  border: 0; border-radius: 0; box-shadow: none; display: flex; flex-direction: column; overflow: auto;
+}
+dialog.popped > .dlg-x { display: none; }
+dialog.popped h3 {
+  position: sticky; top: 0; z-index: 2; flex: none; margin: 0 -20px 14px; padding: 0 16px 0 84px; height: 38px; line-height: 38px;
+  font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: normal;
+  background: var(--bg); border-bottom: 1px solid var(--line); cursor: default; user-select: none; -webkit-app-region: drag;
+}
+dialog.popped > form { flex: 1 0 auto; }
+dialog.popped > form:has(.dlg-body) { flex: 1 1 auto; min-height: 0; }
+dialog.popped .dlg-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
+dialog.popped #snippets { flex: 1 1 auto; min-height: 80px; max-height: none; }
+dialog.popped #logBody { flex: 1 1 420px; min-height: 80px; height: auto; }
+dialog.measure {
+  display: block !important; visibility: hidden !important; position: fixed !important; left: 0; top: 0;
+  height: auto !important; max-height: none !important;
+}
+dialog.popped.measure { display: flex !important; }

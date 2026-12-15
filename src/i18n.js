@@ -600,6 +600,8 @@
     "Clear",
   "닫기":
     "Close",
+  "닫기 (Esc)":
+    "Close (Esc)",
   "언어":
     "Language",
   "왼쪽 사이드바 표시/숨기기 (Cmd+Shift+B)":
@@ -688,6 +690,106 @@
     "Secret (stored)",
   "비밀값 (매번 묻기)":
     "Secret (ask every time)",
+  "작업 내보내기, 가져오기":
+    "Export or import tasks",
+  "내보내기...":
+    "Export...",
+  "가져오기...":
+    "Import...",
+  "전체 내보내기... ({0}개)":
+    "Export all... ({0})",
+  "작업 {0}개를 암호를 걸어 내보냈습니다":
+    "Exported {0} task(s), encrypted with your passphrase",
+  "작업 {0}개를 평문으로 내보냈습니다":
+    "Exported {0} task(s) as plain text",
+  "작업 {0}개를 가져왔습니다":
+    "Imported {0} task(s)",
+  "작업 {0}개를 가져왔습니다. 가져오지 못한 작업:\n{1}":
+    "Imported {0} task(s). Could not import:\n{1}",
+  "내보낼 작업이 없습니다":
+    "There are no tasks to export",
+  "작업 {0}개를 파일로 내보냅니다":
+    "Export {0} task(s) to a file",
+  "저장된 비밀값은 파일에 넣지 않습니다. 가져올 때 다시 입력합니다.\n\n암호를 걸면 파일 전체를 암호화합니다. 평문으로 저장하면 명령, 서버 이름, 폴더 경로가 파일에 그대로 보입니다.":
+    "Saved secrets are never written to the file; you enter them again when importing.\n\nWith a passphrase the whole file is encrypted. As plain text, the commands, server names and folder paths are readable in the file.",
+  "암호를 걸어 저장":
+    "Save with a passphrase",
+  "평문으로 저장":
+    "Save as plain text",
+  "내보내기 파일에 걸 암호 ({0}자 이상)":
+    "Passphrase for the export file (at least {0} characters)",
+  "암호는 {0}자 이상으로 정하세요":
+    "Use a passphrase of at least {0} characters",
+  "암호를 한 번 더 입력하세요":
+    "Enter the passphrase again",
+  "두 암호가 서로 다릅니다. 내보내지 않았습니다":
+    "The two passphrases differ. Nothing was exported",
+  "작업 내보내기":
+    "Export tasks",
+  "작업 가져오기":
+    "Import tasks",
+  "파일이 너무 큽니다":
+    "The file is too large",
+  "이 파일에 건 암호":
+    "Passphrase of this file",
+  "작업 {0}개를 가져올까요?":
+    "Import {0} task(s)?",
+  "{0}단계":
+    "{0} steps",
+  "{0}\n\n다른 사람이 준 파일이면, 실행하기 전에 작업을 열어 명령을 확인하세요. 비밀값 단계는 이어서 값을 입력받습니다.":
+    "{0}\n\nIf someone else gave you this file, open each task and check its commands before running it. You will be asked for the values of secret steps next.",
+  "가져오기":
+    "Import",
+  "가져오기: 작업 \"{0}\" {1}단계 (\"{2}\" 물음)에 보낼 비밀값. 비워 두면 실행할 때마다 묻습니다":
+    "Import: secret to send at step {1} of task \"{0}\" (prompt \"{2}\"). Leave empty to be asked on every run",
+  "{0} (가져옴)":
+    "{0} (imported)",
+  "{0} (가져옴 {1})":
+    "{0} (imported {1})",
+  "SolDeck 작업 내보내기 파일이 아닙니다":
+    "This is not a SolDeck task export file",
+  "파일에 보이지 않는 문자나 제어 문자가 들어 있어 처리하지 않았습니다":
+    "The file contains invisible or control characters, so the file was not processed",
+  "파일에 작업이 없습니다":
+    "The file contains no tasks",
+  "파일의 작업이 너무 많습니다 ({0}개까지)":
+    "The file has too many tasks (up to {0})",
+  "이 파일은 다른 버전의 SolDeck 에서 만든 것이라 읽을 수 없습니다 (형식 {0})":
+    "This file was made by a different version of SolDeck and cannot be read (format {0})",
+  "이 파일은 암호가 걸려 있습니다":
+    "This file is protected with a passphrase",
+  "암호가 맞지 않거나 파일이 손상되었습니다":
+    "Wrong passphrase, or the file is damaged",
+  "출력 확인 (보내지 않음)":
+    "Check output (sends nothing)",
+  "찾을 문구 (예: 기동 완료)":
+    "Text to find (e.g. started)",
+  "보내지 않음 (앞 명령의 출력에서 문구를 찾습니다)":
+    "Nothing is sent (looks for the text in the previous command's output)",
+  " · 출력 확인 중":
+    " · checking output",
+  "확인 실패":
+    "check failed",
+  "(출력 확인: {0})":
+    "(check output: {0})",
+  "(출력에 \"{0}\" 가 나오는지 확인)":
+    "(check that \"{0}\" appears in the output)",
+  "출력 확인 단계에는 찾을 문구를 적으세요 (예: 기동 완료)":
+    "Enter the text to find for a check-output step (e.g. started)",
+  "출력 확인은 첫 단계로 둘 수 없습니다. 출력을 낼 명령 뒤에 두세요":
+    "A check-output step cannot be first. Put it after the command that prints the output",
+  "{0}단계 중단: 출력에 \"{1}\" 문구가 {2}초 안에 나오지 않았습니다":
+    "Step {0} stopped: \"{1}\" did not appear in the output within {2} seconds",
+  "{0}단계 중단: 명령이 끝나 셸로 돌아왔지만 출력에 \"{1}\" 문구가 없었습니다. 남은 단계를 중단했습니다":
+    "Step {0} stopped: the command finished and returned to the shell, but \"{1}\" was not in the output. Remaining steps were cancelled",
+  "{0} 확인: \"{1}\" 나옴":
+    "{0} check: \"{1}\" appeared",
+  "출력에서 \"{0}\" 확인":
+    "Found \"{0}\" in the output",
+  "끝: 확인할 문구가 나오지 않아 중단":
+    "end: stopped because the expected text did not appear",
+  "\"출력 확인\"은 아무것도 보내지 않고, 앞 명령의 출력에 \"기다릴 문구\" 칸에 적은 글자가 나오면 다음으로 넘어갑니다. 글자 없이 명령이 끝나 셸로 돌아오면 남은 단계를 중단합니다. (예: 재기동 스크립트 뒤에 두고 \"기동 완료\")":
+    "\"Check output\" sends nothing; it moves on when the text in the \"Wait for\" box appears in the previous command's output. If the command finishes and returns to the shell without it, the remaining steps are cancelled. (e.g. put it after a restart script with \"started\")",
   "명령은 그대로 입력하고 Enter 를 누릅니다. 비밀값은 암호화해 저장하고 서버가 물을 때만 보냅니다.":
     "A command is typed as is, followed by Enter. A secret is stored encrypted and sent only when the server asks.",
   "보낼 내용":

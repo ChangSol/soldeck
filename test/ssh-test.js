@@ -275,7 +275,7 @@ async function shellRun(paneId, sessionId, command, expect) {
     await new Promise((r) => setTimeout(r, 800));
     assert.deepStrictEqual(autoLines, ['sudo su -', 'old-pw']);
 
-    console.log('10. 배포 작업: 파일 올리기, 서버마다 단계 입력, 묻지 않는 비밀값 건너뛰기, Enter 직접');
+    console.log('10. 배포 작업: 파일 올리기, 서버마다 단계 입력, 묻지 않는 비밀값 건너뛰기, Enter 직접, 출력 확인');
     fs.writeFileSync(path.join(local, 'app.jar'), 'jar-v2');
     fs.writeFileSync(path.join(remote, 'app.jar'), 'jar-v1');
     const put = await sftp.put('p2', path.join(local, 'app.jar'), remote, notify);
@@ -369,6 +369,38 @@ async function shellRun(paneId, sessionId, command, expect) {
     await new Promise((r) => setTimeout(r, 600));
     assert.deepStrictEqual(autoLines, []);
     ssh.stopAuto('nope');
+
+    // 출력 확인: 앞 명령의 출력에 문구가 나오면(바로 뒤에 프롬프트가 와도) 다음으로 넘어가고, 문구 없이 셸로 돌아오면 멈춘다
+    autoLines.length = 0;
+    autoScript = {
+      banner: '$ ',
+      reply: (line) => {
+        if (line === 'sh restart.sh') return '\r\nstarting...\r\nlog a\r\n[dev] 기동 완료\r\n$ ';
+        if (line === 'sh broken.sh') return '\r\nERROR: boot failed\r\n$ ';
+        // 보낸 명령이 되돌아 찍히는 줄(에코)에 문구가 있어도 반응하지 않는다
+        if (line === 'grep 기동 완료 app.log') return 'grep 기동 완료 app.log\r\n(no lines)\r\n$ ';
+        if (line === 'sh hang.sh') return '\r\nstill working';
+        return '\r\n$ ';
+      },
+    };
+    const d3 = await autoOpen('d3', 'plain');
+    const expectSteps = (cmd) => [{ wait: '', send: cmd, masked: false }, { wait: '기동 완료', send: '', masked: false, expect: true }, { wait: '', send: 'echo after', masked: false }];
+    const expSeen = [];
+    assert.strictEqual(await ssh.runAuto('d3', expectSteps('sh restart.sh'), { tag: '작업', timeout: 5000, onProgress: (p) => expSeen.push(p && p.state) }), 'done');
+    await waitUntil(() => autoLines.length >= 2);
+    assert.deepStrictEqual(autoLines, ['sh restart.sh', 'echo after']);
+    assert(expSeen.includes('expect') && d3.status.some((t) => t.includes('"기동 완료" 확인')), JSON.stringify([expSeen, d3.status]));
+    assert(opLog.some((l) => l.includes('2/3 확인: "기동 완료" 나옴')), 'expect hit must be logged');
+    for (const cmd of ['sh broken.sh', 'grep 기동 완료 app.log']) {
+      autoLines.length = 0;
+      assert.strictEqual(await ssh.runAuto('d3', expectSteps(cmd), { tag: '작업', timeout: 5000 }), 'nomatch', cmd);
+      await new Promise((r) => setTimeout(r, 600));
+      assert.deepStrictEqual(autoLines, [cmd], 'steps after a failed check must not run');
+    }
+    assert(d3.status.some((t) => t.includes('문구가 없었습니다')));
+    autoLines.length = 0;
+    assert.strictEqual(await ssh.runAuto('d3', expectSteps('sh hang.sh'), { tag: '작업', timeout: 1500 }), 'timeout');
+    assert.deepStrictEqual(autoLines, ['sh hang.sh']);
 
     console.log('11. 닫기');
     ssh.close('p1');

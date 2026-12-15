@@ -67,6 +67,48 @@ try {
     { version: '1.2.3', url: 'https://github.com/ChangSol/soldeck/releases/tag/v1.2.3' });
   assert.strictEqual(update.parseRelease({ tag_name: 'v1.2.3', html_url: 'https://evil.example/x' }).url, update.PAGE);
   assert.strictEqual(update.parseRelease({ tag_name: '1.2.3; rm -rf ~' }), null);
+  // 작업 내보내기 파일: 비밀값은 어떤 형식으로도 들어가지 않고, 암호를 건 파일은 그 암호로만 열린다
+  const transfer = require('../src/transfer');
+  const tasks = [{
+    name: 'deploy api', session: 'bastion', upload: true, remoteDir: '/home/app', hosts: ['was01', 'app@was02'],
+    steps: [
+      { kind: 'cmd', send: 'sudo scp {file} {host}:/app/', wait: '' },
+      { kind: 'secret', send: 'MUST-NOT-LEAK', wait: '[sudo]', enc: 'ZW5jcnlwdGVk', value: 'MUST-NOT-LEAK' },
+      { kind: 'ask', send: 'MUST-NOT-LEAK', wait: 'password:' },
+      { kind: 'hold', send: 'sh restart.sh', wait: '' },
+      { kind: 'expect', send: 'MUST-NOT-LEAK', wait: '기동 완료' },
+    ],
+    secret: { password: 'MUST-NOT-LEAK' },
+  }];
+  const plain = transfer.pack(tasks, null);
+  assert(!plain.includes('MUST-NOT-LEAK') && !plain.includes('ZW5jcnlwdGVk') && plain.includes('sudo scp {file} {host}:/app/'));
+  assert.strictEqual(transfer.isEncrypted(plain), false);
+  const back = transfer.unpack(plain, null);
+  assert.deepStrictEqual(back[0].steps.map((st) => [st.kind, st.send, st.wait]),
+    [['cmd', 'sudo scp {file} {host}:/app/', ''], ['secret', '', '[sudo]'], ['ask', '', 'password:'], ['hold', 'sh restart.sh', ''], ['expect', '', '기동 완료']]);
+  assert.deepStrictEqual([back[0].name, back[0].session, back[0].upload, back[0].remoteDir, back[0].hosts], ['deploy api', 'bastion', true, '/home/app', ['was01', 'app@was02']]);
+  assert.deepStrictEqual(Object.keys(back[0]).sort(), ['hosts', 'name', 'remoteDir', 'session', 'steps', 'upload']);
+  const locked = transfer.pack(tasks, 'correct horse');
+  assert(transfer.isEncrypted(locked) && !locked.includes('sudo scp') && !locked.includes('was01') && !locked.includes('MUST-NOT-LEAK'));
+  assert.notStrictEqual(transfer.pack(tasks, 'correct horse'), locked, 'salt and iv must differ every time');
+  assert.deepStrictEqual(transfer.unpack(locked, 'correct horse'), back);
+  assert.throws(() => transfer.unpack(locked, 'wrong horse!'), (e) => e.code === 'PASSPHRASE' && /암호가 맞지 않거나/.test(e.message));
+  assert.throws(() => transfer.unpack(locked, null), (e) => e.code === 'PASSPHRASE');
+  const tampered = JSON.parse(locked);
+  tampered.data = Buffer.from(Buffer.from(tampered.data, 'base64').map((b, i) => (i === 3 ? b ^ 1 : b))).toString('base64');
+  assert.throws(() => transfer.unpack(JSON.stringify(tampered), 'correct horse'), (e) => e.code === 'PASSPHRASE');
+  assert.throws(() => transfer.pack(tasks, 'short'), /8자 이상/);
+  for (const bad of ['not json', '{}', JSON.stringify({ soldeck: 'soldeck-tasks', version: 99, tasks }), JSON.stringify({ soldeck: 'soldeck-tasks', version: 1, tasks: [] }),
+    JSON.stringify({ soldeck: 'soldeck-tasks', version: 1, tasks: [{ name: 'x', steps: [{ kind: 'shell', send: 'rm' }] }] }),
+    JSON.stringify({ soldeck: 'soldeck-tasks', version: 1, tasks: [{ name: 'x', steps: Array(21).fill({ kind: 'cmd', send: 'ls', wait: '' }) }] })]) {
+    assert.throws(() => transfer.unpack(bad, null), (e) => e.code === 'FORMAT', bad.slice(0, 60));
+  }
+  // 숨은 문자로 확인 창과 다른 명령을 넣지 못한다 (줄 지우기, 이스케이프, 글자 방향 뒤집기, 폭 없는 문자)
+  for (const bad of ['echo safe\u0015rm -rf ~', 'ls \u001b[2K', 'cat \u202Egpj.exe', 'ls\u200b -la']) {
+    const file = JSON.stringify({ soldeck: 'soldeck-tasks', version: 1, tasks: [{ name: 'x', steps: [{ kind: 'cmd', send: bad, wait: '' }] }] });
+    assert.throws(() => transfer.unpack(file, null), (e) => e.code === 'FORMAT' && /보이지 않는 문자/.test(e.message), JSON.stringify(bad));
+  }
+  assert.throws(() => transfer.unpack(JSON.stringify({ soldeck: 'soldeck-tasks', version: 1, tasks: [{ name: 'a\nb', steps: [{ kind: 'cmd', send: 'ls', wait: '' }] }] }), null), (e) => e.code === 'FORMAT');
   console.log('config-test ALL OK');
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

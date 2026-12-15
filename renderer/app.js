@@ -3,7 +3,18 @@
 const { tr } = I18N;
 
 // ---------- helpers ----------
-const $ = (sel, root = document) => root.querySelector(sel);
+// 대화상자는 앱 밖의 별도 창으로 옮겨 띄우므로(아래 "대화상자"), id 로 찾을 때는 그 창들도 본다.
+const popouts = new Map(); // 대화상자 id -> 그 대화상자를 띄운 창
+const docOf = (w) => {
+  try {
+    return w.closed ? null : w.document;
+  } catch {
+    return null;
+  }
+};
+const docs = () => [document, ...[...popouts.values()].map(docOf).filter(Boolean)];
+const $ = (sel, root) => (root ? root.querySelector(sel) : docs().reduce((hit, d) => hit || d.querySelector(sel), null));
+const $$ = (sel) => docs().flatMap((d) => [...d.querySelectorAll(sel)]);
 
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -95,7 +106,7 @@ function hideTip() {
   tipFor = null;
   tipEl.hidden = true;
 }
-document.addEventListener('mouseover', (e) => {
+function onTipOver(e) {
   const el = e.target.closest?.('[title], [data-tip]');
   if (el?.hasAttribute('title')) {
     el.dataset.tip = el.getAttribute('title');
@@ -108,18 +119,23 @@ document.addEventListener('mouseover', (e) => {
   tipTimer = setTimeout(() => {
     if (!el.isConnected || tipFor !== el) return;
     // 대화상자는 다른 것 위에 따로 그려지므로, 그 안의 요소라면 툴팁도 대화상자 안에 넣어야 보인다.
-    (el.closest('dialog') || document.body).append(tipEl);
+    (el.closest('dialog') || el.ownerDocument.body).append(tipEl);
     tipEl.textContent = el.dataset.tip;
     tipEl.hidden = false;
+    const view = el.ownerDocument.defaultView;
     const r = el.getBoundingClientRect();
     const t = tipEl.getBoundingClientRect();
-    const top = r.bottom + 8 + t.height > innerHeight - 6 ? r.top - t.height - 8 : r.bottom + 8;
-    tipEl.style.left = `${Math.max(6, Math.min(r.left + r.width / 2 - t.width / 2, innerWidth - t.width - 6))}px`;
+    const top = r.bottom + 8 + t.height > view.innerHeight - 6 ? r.top - t.height - 8 : r.bottom + 8;
+    tipEl.style.left = `${Math.max(6, Math.min(r.left + r.width / 2 - t.width / 2, view.innerWidth - t.width - 6))}px`;
     tipEl.style.top = `${Math.max(6, top)}px`;
   }, TIP_DELAY);
-});
-for (const type of ['mousedown', 'keydown', 'wheel', 'dragstart']) document.addEventListener(type, hideTip, true);
-document.addEventListener('mouseleave', hideTip);
+}
+function watchTips(doc) {
+  doc.addEventListener('mouseover', onTipOver);
+  for (const type of ['mousedown', 'keydown', 'wheel', 'dragstart']) doc.addEventListener(type, hideTip, true);
+  doc.addEventListener('mouseleave', hideTip);
+}
+watchTips(document);
 window.addEventListener('blur', hideTip);
 
 let idSeq = 0;
@@ -219,6 +235,161 @@ function menu(e, items) {
 document.addEventListener('mousedown', (e) => { if (!e.target.closest?.('.ctx')) closeMenu(); }, true);
 window.addEventListener('blur', closeMenu);
 
+// ---------- 대화상자 ----------
+// 대화상자는 앱 창 밖으로도 옮길 수 있게 별도의 작은 창(window.open 의 빈 창)으로 옮겨 띄운다.
+// 그 창에는 앱 API 가 없다. 내용과 동작은 모두 이 화면의 코드가 그대로 맡으므로 저장과 비밀값 처리 경로는 같다.
+// 창은 앱 본체처럼 신호등 버튼만 있고, 맨 위 제목 띠를 잡아 옮긴다. 빨간 버튼, Esc, Cmd+W 로 닫는다.
+// 창을 열 수 없으면 앱 창 안에 띄우고(오른쪽 위 닫기 버튼), 제목 줄을 끌어 옮긴다.
+const POP_PREFIX = 'soldeck-dlg-';
+let popSeq = 0;
+const popStop = new Map(); // 대화상자 id -> 꺼낸 창에 걸어 둔 감시를 끄는 함수
+const dlgPos = new Map(); // 대화상자 id -> 마지막으로 둔 화면 위치. 앱을 켜 둔 동안 다시 열면 그 자리에 뜬다.
+// 창을 열기 전에 내용 크기를 재서, 처음부터 맞는 크기와 자리로 연다 (작게 떴다가 커지며 튀지 않게).
+// 너비는 앱 안에 띄울 때의 너비 그대로, 높이는 꺼낸 창 모양(popped)으로 잰다. popped 는 붙인 채로 돌려준다.
+function measureDlg(dlg) {
+  dlg.classList.add('measure');
+  const width = Math.ceil(dlg.getBoundingClientRect().width);
+  dlg.style.width = `${width}px`;
+  dlg.classList.add('popped');
+  const height = Math.ceil(dlg.getBoundingClientRect().height);
+  dlg.style.width = '';
+  dlg.classList.remove('measure');
+  return { width, height };
+}
+function popOut(dlg) {
+  const size = measureDlg(dlg);
+  const width = Math.min(size.width, screen.availWidth - 40);
+  const height = Math.min(size.height, screen.availHeight - 40);
+  const at = dlgPos.get(dlg.id);
+  const left = Math.round(at ? at.x : screenX + (outerWidth - width) / 2);
+  const top = Math.round(at ? at.y : screenY + Math.max(40, (outerHeight - height) / 3));
+  let w = null;
+  try {
+    // 이름을 매번 새로 지어, 막 닫히는 중인 같은 이름의 창을 다시 집지 않게 한다.
+    w = window.open('', `${POP_PREFIX}${dlg.id}-${++popSeq}`, `width=${width},height=${height},left=${left},top=${top}`);
+    if (!w?.document?.body) throw new Error('no window');
+    // 빈 창의 문서는 옛 호환 모드라 높이 계산이 앱 화면과 조금 다르다. 표준 모드 문서로 다시 써서 같은 모양으로 그린다.
+    // 이 문서는 스크립트를 싣지 않는다 (동작은 모두 앱 화면의 코드가 맡는다).
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"></head><body></body></html>`);
+    w.document.close();
+  } catch {
+    w?.close();
+    dlg.classList.remove('popped');
+    return null;
+  }
+  const doc = w.document;
+  doc.title = $('h3', dlg)?.textContent || 'SolDeck';
+  doc.documentElement.lang = document.documentElement.lang;
+  // 스타일이 적용되기 전의 맨 모습이 잠깐 보이지 않게 가려 둔다 (입력 칸에 포커스는 줄 수 있어야 해서 투명도로 가린다).
+  doc.body.style.opacity = '0';
+  const css = doc.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = new URL('style.css', location.href).href;
+  const reveal = () => { doc.body.style.opacity = ''; };
+  css.onload = reveal;
+  css.onerror = reveal;
+  doc.head.append(css);
+  doc.body.className = 'popout';
+  doc.body.append(dlg);
+  popouts.set(dlg.id, w);
+  watchTips(doc);
+  // 단계를 더하거나 입력 칸이 늘어 내용이 창보다 길어지면, 화면 아래쪽 여유만큼 창을 늘린다 (줄이는 것은 사용자에게 맡긴다).
+  // 창 크기는 조금 늦게 바뀌므로, 늘린 뒤 모자란 만큼을 몇 번 더 확인한다.
+  const fit = (tries = 3) => {
+    if (w.closed || popouts.get(dlg.id) !== w) return;
+    const body = $('.dlg-body', dlg);
+    const extra = Math.max(dlg.scrollHeight - dlg.clientHeight, body ? body.scrollHeight - body.clientHeight : 0);
+    const room = w.screen.availTop + w.screen.availHeight - (w.screenY + w.outerHeight) - 8;
+    if (extra <= 0 || room <= 0) return;
+    w.resizeBy(0, Math.min(extra, room));
+    if (tries > 1) setTimeout(() => fit(tries - 1), 80);
+  };
+  const grow = new MutationObserver(() => w.requestAnimationFrame(() => fit()));
+  grow.observe(dlg, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });
+  popStop.set(dlg.id, () => grow.disconnect());
+  // 창을 직접 닫으면(빨간 버튼, Cmd+W) 대화상자를 앱 화면으로 되돌리고 닫힘을 알린다.
+  // 앞서 닫은 창의 늦은 알림이 새로 연 창을 닫지 않도록, 자기 창일 때만 되돌린다.
+  w.addEventListener('pagehide', () => restoreDlg(dlg, w));
+  const watch = setInterval(() => {
+    if (!w.closed) return;
+    clearInterval(watch);
+    restoreDlg(dlg, w);
+  }, 500);
+  return w;
+}
+function restoreDlg(dlg, from = null) {
+  const w = popouts.get(dlg.id);
+  if (!w || (from && from !== w)) return;
+  popouts.delete(dlg.id);
+  popStop.get(dlg.id)?.();
+  popStop.delete(dlg.id);
+  try {
+    if (!w.closed && w.outerWidth > 0) dlgPos.set(dlg.id, { x: w.screenX, y: w.screenY });
+  } catch {}
+  dlg.classList.remove('popped');
+  document.body.append(dlg);
+  if (dlg.open) dlg.close();
+  if (!w.closed) w.close();
+}
+let dlgZ = 50;
+const raiseDlg = (dlg) => { dlg.style.zIndex = String(++dlgZ); };
+function placeDlg(dlg, left, top) {
+  const r = dlg.getBoundingClientRect();
+  dlg.style.left = `${Math.round(Math.max(8 - r.width + 80, Math.min(left, innerWidth - 80)))}px`;
+  dlg.style.top = `${Math.round(Math.max(0, Math.min(top, innerHeight - 40)))}px`;
+}
+function openDlg(dlg) {
+  const w = popouts.get(dlg.id);
+  if (w && !w.closed) {
+    // 이미 떠 있으면 내용만 바뀐 것이다 (다른 작업을 눌렀을 때 등). 창 이름을 맞추고 앞으로 가져온다.
+    w.document.title = $('h3', dlg)?.textContent || 'SolDeck';
+    w.focus();
+    return;
+  }
+  if (dlg.open) { raiseDlg(dlg); return; }
+  if (popOut(dlg)) { dlg.show(); return; }
+  if (dlg.id === 'promptDlg') dlg.showModal();
+  else dlg.show();
+  raiseDlg(dlg);
+  const r = dlg.getBoundingClientRect();
+  placeDlg(dlg, (innerWidth - r.width) / 2, Math.max(36, (innerHeight - r.height) / 3));
+}
+for (const dlg of document.querySelectorAll('dialog')) {
+  const head = $('h3', dlg);
+  // 처음 한 번 만드는 버튼이라 tr 대신 한국어를 그대로 두고, 아래 staticTexts 가 언어를 바꿀 때 고쳐 쓴다.
+  dlg.prepend(h('button', { type: 'button', class: 'dlg-x', title: '닫기 (Esc)', onclick: () => dlg.close() }, icon('close')));
+  // 다른 close 처리보다 먼저 등록해, 대화상자를 앱 화면으로 되돌린 뒤 포커스를 옮기게 한다.
+  dlg.addEventListener('close', () => restoreDlg(dlg));
+  dlg.addEventListener('mousedown', () => raiseDlg(dlg));
+  dlg.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing) return;
+    e.preventDefault();
+    dlg.close();
+  });
+  head?.classList.add('dlg-handle');
+  head?.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || popouts.has(dlg.id)) return;
+    e.preventDefault();
+    const r = dlg.getBoundingClientRect();
+    const dx = e.clientX - r.left;
+    const dy = e.clientY - r.top;
+    const move = (ev) => placeDlg(dlg, ev.clientX - dx, ev.clientY - dy);
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+}
+addEventListener('resize', () => {
+  for (const dlg of document.querySelectorAll('dialog[open]')) placeDlg(dlg, parseFloat(dlg.style.left) || 0, parseFloat(dlg.style.top) || 0);
+});
+// 대화상자를 쓰는 중이면(그 창이 앞에 있거나 포커스가 그 안에 있으면) 터미널로 포커스를 빼앗지 않고, 단축키도 그 입력에 맡긴다.
+const inDialog = () => !!document.activeElement?.closest?.('dialog[open]') || [...popouts.values()].some((w) => !!docOf(w)?.hasFocus());
+const promptOpen = () => !!$('#promptDlg')?.open;
+
 // ---------- text prompt dialog (로컬 입력과 메인 프로세스 요청이 함께 쓴다) ----------
 let promptChain = Promise.resolve();
 function askText({ title, value = '', secret = false }) {
@@ -232,7 +403,7 @@ function askText({ title, value = '', secret = false }) {
     $('#promptForm').onsubmit = (e) => { e.preventDefault(); result = input.value; dlg.close(); };
     $('#promptCancel').onclick = () => dlg.close();
     dlg.onclose = () => { input.value = ''; resolve(result); focusActive(); };
-    dlg.showModal();
+    openDlg(dlg);
     input.select();
   });
   const p = promptChain.then(run);
@@ -364,7 +535,7 @@ function editSnippet(sn) {
   form.reset();
   form.elements.name.value = sn?.name || '';
   form.elements.command.value = sn?.command || '';
-  $('#snippetDlg').showModal();
+  openDlg($('#snippetDlg'));
   form.elements[sn ? 'command' : 'name'].focus();
 }
 $('#btnNewSnippet').onclick = () => editSnippet(null);
@@ -389,13 +560,15 @@ function renderDeploys() {
     const where = [session ? session.name : tr`현재 터미널`, dp.hosts.length === 1 ? dp.hosts[0] : dp.hosts.length > 1 ? tr`${dp.hosts.length}대` : ''].filter(Boolean).join(' · ');
     return h('div', {
       class: 'node task',
-      title: `${dp.name}\n${session ? tr`세션: ${session.name}\n` : ''}${dp.hosts.length ? tr`반복할 서버: ${dp.hosts.join(', ')}\n` : ''}${dp.steps.map((st) => (st.masked ? tr`(비밀값)` : st.send)).join('\n')}`,
+      title: `${dp.name}\n${session ? tr`세션: ${session.name}\n` : ''}${dp.hosts.length ? tr`반복할 서버: ${dp.hosts.join(', ')}\n` : ''}${dp.steps.map((st) => (st.expect ? tr`(출력 확인: ${st.wait})` : st.masked ? tr`(비밀값)` : st.send)).join('\n')}`,
       onclick: () => editDeploy(dp),
       oncontextmenu: (e) => menu(e, [
         { label: tr`실행`, icon: 'play', hot: 'Enter', run: () => runDeploy(dp) },
         '-',
         { label: tr`편집`, icon: 'edit', hot: 'E', run: () => editDeploy(dp) },
+        { label: tr`복제`, icon: 'copy', hot: 'C', run: () => duplicateDeploy(dp) },
         { label: tr`실행 기록`, icon: 'list', hot: 'L', run: () => showRuns(dp) },
+        { label: tr`내보내기...`, icon: 'upload', hot: 'X', run: () => exportDeploys([dp.id]) },
         { label: tr`삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteDeploy(dp.id).then(applyState, fail) },
       ]),
     },
@@ -404,6 +577,42 @@ function renderDeploys() {
   });
   $('#deploys').replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'snip-empty' }, tr`"+ 작업"으로 파일 올리기부터 명령 실행까지 한 번에 할 작업을 만드세요. (예: jar 배포)`)]));
 }
+
+// 복제본은 원본 바로 아래에 생기고, 이름을 바로 고칠 수 있게 편집 창을 연다. 저장된 비밀값은 메인 프로세스에서 이어받는다.
+async function duplicateDeploy(dp) {
+  try {
+    applyState(await api.store.duplicateDeploy(dp.id));
+    const copy = S.deploys[S.deploys.findIndex((x) => x.id === dp.id) + 1];
+    if (copy) editDeploy(copy);
+  } catch (e) {
+    fail(e);
+  }
+}
+
+// 내보내기, 가져오기: 파일을 고르고 읽고 쓰는 일, 암호와 비밀값을 묻는 일은 모두 메인 프로세스가 한다.
+async function exportDeploys(ids) {
+  try {
+    const r = await api.deploy.exportTasks(ids);
+    if (r) toast(r.encrypted ? tr`작업 ${r.count}개를 암호를 걸어 내보냈습니다` : tr`작업 ${r.count}개를 평문으로 내보냈습니다`);
+  } catch (e) {
+    fail(e);
+  }
+}
+async function importDeploys() {
+  try {
+    const r = await api.deploy.importTasks();
+    if (!r) return;
+    applyState(r.state);
+    if (r.skipped.length) toast(tr`작업 ${r.count}개를 가져왔습니다. 가져오지 못한 작업:\n${r.skipped.join('\n')}`, true);
+    else toast(tr`작업 ${r.count}개를 가져왔습니다`);
+  } catch (e) {
+    fail(e);
+  }
+}
+$('#btnTaskFile').onclick = (e) => menu(e, [
+  { label: tr`가져오기...`, icon: 'download', hot: 'I', run: importDeploys },
+  S.deploys.length > 0 && { label: tr`전체 내보내기... (${S.deploys.length}개)`, icon: 'upload', hot: 'E', run: () => exportDeploys(null) },
+]);
 
 // 파일 선택, 확인, 업로드, 단계 입력은 모두 메인 프로세스가 한다. 비밀값은 화면으로 오지 않는다.
 // 세션을 지정한 작업은 그 세션의 터미널에서 돌린다. 지금 선택된 터미널이 그 세션이 아니면 새 탭으로 접속부터 한다.
@@ -451,7 +660,7 @@ function editDeploy(dp) {
     { send: 'exit' },
   ];
   $('#deployStepList').replaceChildren(...steps.map((st) => stepRow(st, true)));
-  $('#deployDlg').showModal();
+  openDlg($('#deployDlg'));
   form.elements.name.focus();
 }
 $('#btnNewDeploy').onclick = () => editDeploy(null);
@@ -468,7 +677,7 @@ $('#deployStepList').addEventListener('focusin', (e) => { if (e.target.classList
 for (const b of document.querySelectorAll('#deployDlg .tok')) {
   b.addEventListener('click', () => {
     const target = lastSend?.isConnected && !lastSend.disabled && lastSend.type === 'text'
-      ? lastSend : [...document.querySelectorAll('#deployStepList .step-send')].find((x) => x.type === 'text' && !x.disabled);
+      ? lastSend : $$('#deployStepList .step-send').find((x) => x.type === 'text' && !x.disabled);
     if (!target) return;
     const at = target.selectionStart ?? target.value.length;
     target.setRangeText(b.dataset.tok, at, target.selectionEnd ?? at, 'end');
@@ -500,7 +709,7 @@ function paneMenu(e) {
   if (items.length && S.deploys.length) items.push('-');
   items.push(...S.deploys.map((dp) => ({ label: tr`작업: ${dp.name}`, icon: 'task', run: () => runDeploy(dp) })));
   if (items.length) items.push('-');
-  items.push({ label: tr`명령 관리...`, icon: 'edit', hot: 'G', run: () => $('#snippetsDlg').showModal() }, { label: tr`새 명령...`, icon: 'plus', hot: 'N', run: () => editSnippet(null) }, { label: tr`새 작업...`, icon: 'plus', hot: 'T', run: () => editDeploy(null) });
+  items.push({ label: tr`명령 관리...`, icon: 'edit', hot: 'G', run: () => openDlg($('#snippetsDlg')) }, { label: tr`새 명령...`, icon: 'plus', hot: 'N', run: () => editSnippet(null) }, { label: tr`새 작업...`, icon: 'plus', hot: 'T', run: () => editDeploy(null) });
   menu(e, items);
 }
 
@@ -541,7 +750,7 @@ function editSession(s, defaults = {}) {
   form.elements.legacy.checked = !!v.legacy;
   $('#stepList').replaceChildren(...(v.steps || []).map((st) => stepRow(st)));
   syncAuthFields();
-  $('#sessionDlg').showModal();
+  openDlg($('#sessionDlg'));
   form.elements[s ? 'name' : 'host'].focus();
 }
 // 자동 입력 단계 한 줄. 저장된 비밀값은 화면으로 오지 않으므로, 비워 두면 기존 값을 유지한다.
@@ -555,14 +764,15 @@ function stepRow(step = {}, forTask = false) {
     h('option', { value: 'cmd' }, tr`명령`),
     forTask && h('option', { value: 'hold' }, tr`명령 (Enter 는 직접)`),
     h('option', { value: 'secret' }, forTask ? tr`비밀값 (저장)` : tr`비밀값`),
-    forTask && h('option', { value: 'ask' }, tr`비밀값 (매번 묻기)`));
-  kind.value = step.masked ? (step.ask && forTask ? 'ask' : 'secret') : (step.hold && forTask ? 'hold' : 'cmd');
+    forTask && h('option', { value: 'ask' }, tr`비밀값 (매번 묻기)`),
+    forTask && h('option', { value: 'expect' }, tr`출력 확인 (보내지 않음)`));
+  kind.value = step.expect && forTask ? 'expect' : step.masked ? (step.ask && forTask ? 'ask' : 'secret') : (step.hold && forTask ? 'hold' : 'cmd');
   const isSecret = () => kind.value === 'secret' || kind.value === 'ask';
   const saved = () => !!(step.masked && step.hasValue);
   // 복사: 지금 칸에 적힌 내용 그대로 바로 아래에 한 줄을 더 만든다. 저장된 비밀값은 원본의 것을 이어받는다 (data-copy-of).
   const copy = () => {
     const keep = kind.value === 'secret' && !send.value && saved();
-    const dup = stepRow({ wait: wait.value, send: send.value, masked: isSecret(), hold: kind.value === 'hold', ask: kind.value === 'ask', hasValue: keep }, forTask);
+    const dup = stepRow({ wait: wait.value, send: send.value, masked: isSecret(), hold: kind.value === 'hold', ask: kind.value === 'ask', expect: kind.value === 'expect', hasValue: keep }, forTask);
     if (keep) dup.dataset.copyOf = step.id || row.dataset.copyOf || '';
     if (kind.value === 'secret') $('.step-send', dup).value = send.value;
     row.after(dup);
@@ -593,9 +803,13 @@ function stepRow(step = {}, forTask = false) {
   });
   const sync = () => {
     send.type = isSecret() ? 'password' : 'text';
-    send.disabled = kind.value === 'ask';
-    if (kind.value === 'ask') send.value = '';
-    send.placeholder = kind.value === 'ask' ? tr`저장하지 않음 (실행할 때 묻습니다)`
+    // 출력 확인은 보내는 것이 없다. 앞 명령의 출력에서 문구만 찾는다.
+    const expect = kind.value === 'expect';
+    send.disabled = kind.value === 'ask' || expect;
+    if (send.disabled) send.value = '';
+    wait.placeholder = expect ? tr`찾을 문구 (예: 기동 완료)` : tr`기다릴 문구 (선택)`;
+    row.classList.toggle('expect', expect);
+    send.placeholder = expect ? tr`보내지 않음 (앞 명령의 출력에서 문구를 찾습니다)` : kind.value === 'ask' ? tr`저장하지 않음 (실행할 때 묻습니다)`
       : kind.value === 'secret' ? (saved() ? tr`저장됨 (바꿀 때만 입력)` : tr`비밀번호`) : tr`보낼 내용 (예: sudo su -)`;
     row.classList.toggle('secret', isSecret());
   };
@@ -605,7 +819,7 @@ function stepRow(step = {}, forTask = false) {
   sync();
   return row;
 }
-const readSteps = (list) => [...document.querySelectorAll(`${list} .step`)].map((row) => {
+const readSteps = (list) => $$(`${list} .step`).map((row) => {
   const kind = $('.step-kind', row).value;
   return {
     id: row.dataset.id,
@@ -615,6 +829,7 @@ const readSteps = (list) => [...document.querySelectorAll(`${list} .step`)].map(
     masked: kind === 'secret' || kind === 'ask',
     hold: kind === 'hold',
     ask: kind === 'ask',
+    expect: kind === 'expect',
   };
 });
 $('#stepAdd').onclick = () => {
@@ -625,7 +840,7 @@ $('#stepAdd').onclick = () => {
 
 function syncAuthFields() {
   const auth = $('#sessionForm').elements.auth.value;
-  document.querySelectorAll('#sessionForm [data-auth]').forEach((el) => {
+  $$('#sessionForm [data-auth]').forEach((el) => {
     el.hidden = el.dataset.auth !== auth || (!!el.dataset.need && !editingSession?.[el.dataset.need]);
   });
 }
@@ -822,7 +1037,7 @@ api.on('auto:progress', (paneId, p) => {
   if (!pane) return;
   pane.autoEl.hidden = !p;
   if (!p) return;
-  const extra = p.state === 'hold' ? tr` · Enter 를 눌러 실행` : p.state === 'ask' ? tr` · 비밀값 입력 대기` : '';
+  const extra = p.state === 'hold' ? tr` · Enter 를 눌러 실행` : p.state === 'ask' ? tr` · 비밀값 입력 대기` : p.state === 'expect' ? tr` · 출력 확인 중` : '';
   $('.pane-auto-text', pane.autoEl).textContent = `${p.name} ${p.step}/${p.total}${p.host ? ` · ${p.host}` : ''}${extra}`;
   pane.autoEl.classList.toggle('hold', p.state === 'hold');
 });
@@ -853,7 +1068,7 @@ function markActive() {
 }
 function focusActive() {
   const p = activePane();
-  if (p?.opened && !document.querySelector('dialog[open]')) p.term.focus();
+  if (p?.opened && !inDialog() && !promptOpen()) p.term.focus();
 }
 
 // ---------- tabs and split layout ----------
@@ -1097,7 +1312,7 @@ const logLine = ({ t, text }) => {
 const runLine = (r) => {
   const d = new Date(r.at);
   const when = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
-  const result = { done: tr`완료`, stopped: tr`중단`, rejected: tr`비밀값 거부`, timeout: tr`시간 초과`, error: tr`오류`, upload: tr`업로드 실패` }[r.result] || r.result;
+  const result = { done: tr`완료`, stopped: tr`중단`, rejected: tr`비밀값 거부`, timeout: tr`시간 초과`, nomatch: tr`확인 실패`, error: tr`오류`, upload: tr`업로드 실패` }[r.result] || r.result;
   const parts = [when, result, r.total ? tr`${r.step}/${r.total} 단계` : '', tr`${Math.round(r.ms / 1000)}초`, r.file, r.hosts.join(', '), r.error].filter(Boolean);
   return parts.join('  ');
 };
@@ -1126,13 +1341,13 @@ $('#sftpLog').onclick = () => {
   const pane = activePane();
   if (!pane) return toast(tr`열린 세션이 없습니다`, true);
   logView = { type: 'pane', id: pane.id };
-  $('#logDlg').showModal();
+  openDlg($('#logDlg'));
   renderLog(); // 창이 보인 뒤에 그려야 맨 아래(최근 기록)로 내려간다
 };
 async function showRuns(dp) {
   try {
     logView = { type: 'runs', id: dp.id, name: dp.name, runs: await api.store.deployRuns(dp.id) };
-    $('#logDlg').showModal();
+    openDlg($('#logDlg'));
     renderLog();
   } catch (e) {
     fail(e);
@@ -1483,10 +1698,10 @@ $('#tree').addEventListener('contextmenu', (e) => {
   ]);
 });
 
-// 대화상자가 열려 있으면 그 안의 입력에 방해되지 않게 전체 선택만 받는다.
+// 대화상자 안에서 입력 중이면 방해되지 않게 전체 선택만 받는다.
 function runCommand(name) {
   if (!Object.hasOwn(COMMANDS, name)) return;
-  if (name !== 'selectAll' && document.querySelector('dialog[open]')) return;
+  if (name !== 'selectAll' && (inDialog() || promptOpen())) return;
   COMMANDS[name]();
 }
 // 메뉴에서 고른 명령. 단축키를 메뉴가 먼저 가로채는 경우에도 이 길로 들어온다.
@@ -1531,6 +1746,7 @@ for (const [id, name] of Object.entries({
 })) decorate(id, name);
 // 양쪽 패널을 접고 펴는 버튼은 글자 없이 아이콘만 둔다.
 $('#btnSidebar').replaceChildren(icon('sideLeft'));
+$('#btnTaskFile').replaceChildren(icon('files'));
 $('#btnSftp').replaceChildren(icon('sideRight'));
 $('#btnSidebar').classList.add('on');
 

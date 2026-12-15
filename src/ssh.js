@@ -223,11 +223,14 @@ const TERM_REPLY = /^(?:\x1b\[[?>]?[\d;]*[cRn]|\x1b\[[IO]|\x1b[\]P][^\x07\x1b]*(
 // - 기다릴 문구가 없는 명령은 마지막 줄이 셸 프롬프트로 끝날 때 보낸다 (scp 진행률처럼 출력이 이어지는 동안에는 보내지 않는다).
 // - 비밀값을 묻지 않고 다음 단계의 차례가 오면(sudo 가 비밀번호를 다시 묻지 않는 경우 등) 그 비밀값 단계는 건너뛴다.
 // - hold 단계는 입력만 해 두고, 사용자가 Enter 를 누르면 이어 간다.
+// - expect 단계("출력 확인")는 아무것도 보내지 않는다. 앞 명령을 보낸 뒤의 출력 어디에든 그 문구가 나오면 다음으로 넘어간다
+//   (마지막 줄만 보는 "기다릴 문구"와 달리, 문구 바로 뒤에 셸 프롬프트가 나와도 잡는다. 예: 재기동 스크립트의 "기동 완료").
+//   문구 없이 앞 명령을 보낼 때의 프롬프트 줄이 그대로 다시 나오면, 명령이 끝났는데 문구가 없었던 것이므로 멈춘다 ('nomatch').
 const PROMPT = /[$#%>]$/;
 
 // opts.ask(step) -> Promise<string|null>: 저장하지 않은 비밀값(step.ask)을 그 물음이 나왔을 때 사용자에게 받아 온다.
 // opts.onProgress({ step, total, host, state: 'wait' | 'ask' | 'hold' } | null): 지금 몇 번째 단계인지 알린다. 끝나면 null.
-// opts: { tag, timeout, promptOnly, seed, doneText, ask, onProgress } -> Promise<'done' | 'stopped' | 'rejected' | 'timeout' | 'error'>
+// opts: { tag, timeout, promptOnly, seed, doneText, ask, onProgress } -> Promise<'done' | 'stopped' | 'rejected' | 'timeout' | 'nomatch' | 'error'>
 function runSteps(entry, steps, cb, opts = {}) {
   const tag = opts.tag || tr`자동 입력`;
   let buf = opts.seed || '';
@@ -235,6 +238,13 @@ function runSteps(entry, steps, cb, opts = {}) {
   let stopped = false;
   let sentAll = false; // 모든 단계를 보내고 마지막 비밀값의 거부 여부만 지켜보는 중
   let wake = () => {};
+  // 출력 확인(expect)용: 마지막으로 보낸 입력 뒤에 나온 출력. 보낸 명령이 되돌아 찍히는 첫 줄(에코)은 빼서, 명령 글자에 반응하지 않게 한다.
+  let out = '';
+  let inEcho = false;
+  let watch = ''; // 지금 찾는 문구 (소문자)
+  let hit = false;
+  let shell = ''; // 마지막으로 명령을 보낼 때의 프롬프트 줄
+  const sent = () => { out = ''; inEcho = true; };
   const say = (text) => cb.onStatus(`\r\n\x1b[33m[${tag}] ${text}`);
   // 기록 창에 남길 내용 (앱이 대신 입력한 것). 비밀값은 값 대신 "(비밀값)"이라고만 남긴다.
   const note = (text) => {
@@ -251,7 +261,20 @@ function runSteps(entry, steps, cb, opts = {}) {
   const auto = {
     holding: false,
     feed(d) {
-      buf = (buf + d.toString()).slice(-4000);
+      const text = d.toString();
+      buf = (buf + text).slice(-4000);
+      let add = text;
+      if (inEcho) {
+        const nl = add.search(/[\r\n]/);
+        add = nl < 0 ? '' : add.slice(nl + 1);
+        if (nl >= 0) inEcho = false;
+      }
+      if (add) {
+        // 잘라 내기 전에 확인한다 (출력이 한꺼번에 많이 와도 문구를 놓치지 않게).
+        const joined = out + add;
+        if (watch && !hit && joined.replace(ANSI, '').toLowerCase().includes(watch)) hit = true;
+        out = joined.slice(-4000);
+      }
       fresh = true;
       wake();
     },
@@ -281,10 +304,36 @@ function runSteps(entry, steps, cb, opts = {}) {
     if (!opts.promptOnly) return -1;
     for (let j = i; j < steps.length && steps[j].masked; j++) {
       if (j + 1 === steps.length) return PROMPT.test(line) ? j + 1 : -1;
-      if (matches(steps[j + 1], line)) return j + 1;
+      const next = steps[j + 1];
+      // 다음이 출력 확인이면, 그 문구가 이미 나왔거나 명령이 끝나 셸로 돌아왔을 때 넘어간다.
+      if (next.expect ? (seen(next.wait) || (shell && line === shell)) : matches(next, line)) return j + 1;
     }
     return -1;
   };
+  const seen = (text) => out.replace(ANSI, '').toLowerCase().includes(text.toLowerCase());
+  // 출력 확인 단계. -> 'ok' | 'nomatch' | 'timeout' | 'stopped' | 'rejected'
+  const expectFor = (step, limit) => new Promise((resolve) => {
+    let quiet = null;
+    const finish = (result) => {
+      clearTimeout(deadline);
+      clearTimeout(quiet);
+      wake = () => {};
+      watch = '';
+      resolve(result);
+    };
+    const deadline = setTimeout(() => finish('timeout'), limit);
+    watch = step.wait.toLowerCase();
+    hit = seen(step.wait);
+    wake = () => {
+      clearTimeout(quiet);
+      if (stopped || entry.closed) return finish('stopped');
+      if (hit) return finish('ok');
+      const line = lastLine();
+      if (asked && line === asked) quiet = setTimeout(() => finish('rejected'), STEP_QUIET);
+      else if (shell && line === shell) quiet = setTimeout(() => finish(hit ? 'ok' : 'nomatch'), STEP_QUIET);
+    };
+    wake();
+  });
   // step 이 없으면 거부 여부만 지켜본다. -> 'ok' | 'timeout' | 'stopped' | 'rejected' | 건너뛸 단계 번호
   const waitFor = (step, limit, i) => new Promise((resolve) => {
     let quiet = null;
@@ -325,6 +374,28 @@ function runSteps(entry, steps, cb, opts = {}) {
       sentAll = !step;
       if (sentAll && !asked) break;
       if (step?.note) say(step.note);
+      if (step?.expect) {
+        report(i, 'expect');
+        const limit = opts.timeout || STEP_TIMEOUT;
+        const result = await expectFor(step, limit);
+        if (result === 'stopped') return 'stopped';
+        if (result === 'rejected') {
+          say(tr`${i}단계의 비밀값이 거부된 것 같습니다 (같은 입력 요청이 다시 나왔습니다). 남은 단계를 중단했습니다. 값이 바뀌었다면 편집에서 고치세요`);
+          return 'rejected';
+        }
+        if (result === 'timeout') {
+          say(tr`${i + 1}단계 중단: 출력에 "${step.wait}" 문구가 ${limit / 1000}초 안에 나오지 않았습니다`);
+          return 'timeout';
+        }
+        if (result === 'nomatch') {
+          say(tr`${i + 1}단계 중단: 명령이 끝나 셸로 돌아왔지만 출력에 "${step.wait}" 문구가 없었습니다. 남은 단계를 중단했습니다`);
+          return 'nomatch';
+        }
+        note(tr`${at(i)} 확인: "${step.wait}" 나옴`);
+        say(tr`출력에서 "${step.wait}" 확인`);
+        asked = '';
+        continue;
+      }
       if (step) report(i, 'wait');
       // 앞 명령이 끝나기를 기다리는 단계는 오래 걸릴 수 있다 (파일 복사, 배포 스크립트).
       const limit = !step ? STEP_REJECT_WATCH : (opts.timeout && i > 0 ? opts.timeout : STEP_TIMEOUT);
@@ -367,8 +438,10 @@ function runSteps(entry, steps, cb, opts = {}) {
         return 'error';
       }
       asked = step.masked ? lastLine() : '';
+      if (!step.masked) shell = lastLine();
       buf = '';
       fresh = false;
+      sent();
       const shown = step.masked ? tr`(비밀값)` : value;
       if (step.hold && !step.masked) {
         note(tr`${at(i)} 입력만 함 (Enter 대기): ${shown}`);
@@ -388,7 +461,7 @@ function runSteps(entry, steps, cb, opts = {}) {
     if (opts.doneText) say(opts.doneText);
     return 'done';
   })().then((result) => {
-    note({ done: tr`끝: 모든 단계 입력`, stopped: tr`끝: 중단됨`, rejected: tr`끝: 비밀값이 거부되어 중단`, timeout: tr`끝: 기다리던 문구가 나오지 않아 중단`, error: tr`끝: 오류로 중단` }[result] || result);
+    note({ done: tr`끝: 모든 단계 입력`, stopped: tr`끝: 중단됨`, rejected: tr`끝: 비밀값이 거부되어 중단`, timeout: tr`끝: 기다리던 문구가 나오지 않아 중단`, nomatch: tr`끝: 확인할 문구가 나오지 않아 중단`, error: tr`끝: 오류로 중단` }[result] || result);
     return result;
   }).finally(() => {
     stopped = true;

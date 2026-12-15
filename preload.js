@@ -4,7 +4,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 const EVENTS = ['term:data', 'term:status', 'term:closed', 'sftp:progress', 'op:log', 'auto:progress', 'ui:prompt', 'ui:error', 'ui:lang', 'ui:fullscreen', 'menu:cmd'];
 
-contextBridge.exposeInMainWorld('api', {
+// 앱 화면(file:)에만 API 를 연다. 대화상자를 꺼내 띄우는 빈 창(about:blank)에는 열지 않는다.
+if (location.protocol === 'file:') contextBridge.exposeInMainWorld('api', {
   store: {
     get: invoke('store:get'),
     saveSession: invoke('store:saveSession'),
@@ -15,6 +16,7 @@ contextBridge.exposeInMainWorld('api', {
     saveSnippet: invoke('store:saveSnippet'),
     deleteSnippet: invoke('store:deleteSnippet'),
     saveDeploy: invoke('store:saveDeploy'),
+    duplicateDeploy: invoke('store:duplicateDeploy'),
     deleteDeploy: invoke('store:deleteDeploy'),
     deployRuns: invoke('store:deployRuns'),
     clearDeployRuns: invoke('store:clearDeployRuns'),
@@ -40,6 +42,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   deploy: {
     run: invoke('deploy:run'),
+    exportTasks: invoke('deploy:export'),
+    importTasks: invoke('deploy:import'),
   },
   clip: {
     write: (text) => ipcRenderer.send('clip:write', text),

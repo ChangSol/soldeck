@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, Menu, session, clipboard, shell, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, session, clipboard, shell, net, screen } = require('electron');
 const { fileURLToPath } = require('url');
 const fs = require('fs');
 const path = require('path');
@@ -10,6 +10,7 @@ const ssh = require('./src/ssh');
 const sftp = require('./src/sftp');
 const sshconfig = require('./src/sshconfig');
 const deploy = require('./src/deploy');
+const transfer = require('./src/transfer');
 const i18n = require('./src/i18n');
 const update = require('./src/update');
 
@@ -147,6 +148,7 @@ function registerIpc() {
     return store.publicState();
   });
   handle('store:saveDeploy', (input) => { store.saveDeploy(input); return store.publicState(); });
+  handle('store:duplicateDeploy', (id) => { store.duplicateDeploy(id); return store.publicState(); });
   handle('store:deleteDeploy', async (id) => {
     const dp = store.getDeploy(id);
     if (dp && await confirm(tr`작업 "${dp.name}"을(를) 삭제할까요?`, tr`저장된 비밀값도 함께 지워집니다.`, tr`삭제`, 'warning')) store.deleteDeploy(id);
@@ -281,6 +283,90 @@ function registerIpc() {
     return true;
   });
 
+  // 작업 내보내기: 작업 설정을 파일로 쓴다. 비밀값은 넣지 않는다. 내보낼 때마다 암호를 걸지 평문으로 둘지 고른다.
+  handle('deploy:export', async (ids) => {
+    const tasks = store.exportDeploys(Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : null);
+    if (!tasks.length) throw new Error(tr`내보낼 작업이 없습니다`);
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question', message: tr`작업 ${tasks.length}개를 파일로 내보냅니다`,
+      detail: tr`저장된 비밀값은 파일에 넣지 않습니다. 가져올 때 다시 입력합니다.\n\n암호를 걸면 파일 전체를 암호화합니다. 평문으로 저장하면 명령, 서버 이름, 폴더 경로가 파일에 그대로 보입니다.`,
+      buttons: [tr`암호를 걸어 저장`, tr`평문으로 저장`, tr`취소`], defaultId: 0, cancelId: 2,
+    });
+    if (response === 2) return false;
+    let pass = null;
+    if (response === 0) {
+      pass = await prompt(tr`내보내기 파일에 걸 암호 (${transfer.MIN_PASS}자 이상)`, true);
+      if (pass == null) return false;
+      if (pass.length < transfer.MIN_PASS) throw new Error(tr`암호는 ${transfer.MIN_PASS}자 이상으로 정하세요`);
+      const again = await prompt(tr`암호를 한 번 더 입력하세요`, true);
+      if (again == null) return false;
+      if (again !== pass) throw new Error(tr`두 암호가 서로 다릅니다. 내보내지 않았습니다`);
+    }
+    const now = new Date();
+    const day = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    const r = await dialog.showSaveDialog(win, { title: tr`작업 내보내기`, defaultPath: `soldeck-tasks-${day}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (r.canceled || !r.filePath) return false;
+    fs.writeFileSync(r.filePath, transfer.pack(tasks, pass), { mode: 0o600 });
+    fs.chmodSync(r.filePath, 0o600); // 있던 파일을 덮어쓰면 권한이 그대로 남으므로 다시 맞춘다
+    return { count: tasks.length, encrypted: !!pass };
+  });
+
+  // 작업 가져오기: 파일의 작업을 화면에서 저장할 때와 같은 검사(saveDeploy)를 거쳐 더한다.
+  // 비밀값 단계는 값을 입력받고, 비워 두면 "매번 묻기"로 가져온다. 입력받은 값은 다른 비밀값처럼 암호화해 저장한다.
+  handle('deploy:import', async () => {
+    const r = await dialog.showOpenDialog(win, { title: tr`작업 가져오기`, properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (r.canceled || !r.filePaths[0]) return false;
+    if (fs.statSync(r.filePaths[0]).size > transfer.MAX_BYTES) throw new Error(tr`파일이 너무 큽니다`);
+    const text = fs.readFileSync(r.filePaths[0], 'utf8');
+    let tasks = null;
+    if (transfer.isEncrypted(text)) {
+      for (let tries = 0; !tasks; tries++) {
+        const pass = await prompt(tr`이 파일에 건 암호`, true);
+        if (pass == null) return false;
+        try {
+          tasks = transfer.unpack(text, pass);
+        } catch (e) {
+          if (e.code !== 'PASSPHRASE' || tries >= 2) throw e;
+          send('ui:error', e.message);
+        }
+      }
+    } else {
+      tasks = transfer.unpack(text, null);
+    }
+    const list = tasks.map((t) => `- ${t.name || tr`작업`} (${tr`${t.steps.length}단계`})`).join('\n');
+    if (!await confirm(tr`작업 ${tasks.length}개를 가져올까요?`,
+      tr`${list}\n\n다른 사람이 준 파일이면, 실행하기 전에 작업을 열어 명령을 확인하세요. 비밀값 단계는 이어서 값을 입력받습니다.`, tr`가져오기`)) return false;
+    const state = store.publicState();
+    const names = new Set(state.deploys.map((d) => d.name));
+    const skipped = [];
+    let count = 0;
+    for (const t of tasks) {
+      const steps = [];
+      for (const [i, st] of t.steps.entries()) {
+        if (st.kind === 'secret') {
+          const value = await prompt(tr`가져오기: 작업 "${t.name}" ${i + 1}단계 ("${st.wait}" 물음)에 보낼 비밀값. 비워 두면 실행할 때마다 묻습니다`, true);
+          steps.push(value ? { wait: st.wait, send: value, masked: true } : { wait: st.wait, masked: true, ask: true });
+        } else {
+          steps.push({ wait: st.wait, send: st.send, masked: st.kind === 'ask', ask: st.kind === 'ask', hold: st.kind === 'hold', expect: st.kind === 'expect' });
+        }
+      }
+      // 같은 이름이 있으면 덮어쓰지 않고 이름을 바꿔 더한다.
+      let name = t.name || tr`작업`;
+      for (let n = 1; names.has(name); n++) name = n === 1 ? tr`${t.name} (가져옴)` : tr`${t.name} (가져옴 ${n})`;
+      // 실행할 세션은 같은 이름의 세션이 하나뿐일 때만 잇는다 (접속 후 자동 입력이 있는 세션은 작업에 지정할 수 없다).
+      const same = state.sessions.filter((s) => s.name === t.session);
+      const sessionId = t.session && same.length === 1 && !same[0].steps?.length ? same[0].id : '';
+      try {
+        store.saveDeploy({ name, sessionId, upload: t.upload, remoteDir: t.remoteDir, hosts: t.hosts.join(','), steps });
+        names.add(name);
+        count++;
+      } catch (e) {
+        skipped.push(`${t.name}: ${e.message}`);
+      }
+    }
+    return { state: store.publicState(), count, skipped };
+  });
+
   // 터미널에서 범위를 고르면 화면 쪽이 그 글자를 보내 온다. 화면 쪽은 클립보드에 쓰기만 하고 읽지 않는다.
   on('clip:write', (text) => {
     if (typeof text === 'string' && text.length > 0 && text.length <= CLIP_MAX) clipboard.writeText(text);
@@ -365,7 +451,18 @@ async function checkUpdate() {
 // 단축키는 메뉴에도 보여 준다. 메뉴에서 고르거나 메뉴가 단축키를 가로채면 화면 쪽의 같은 명령을 실행한다.
 // 기본 메뉴의 Cmd+W(창 닫기), Cmd+A(전체 선택), Cmd+=/-/0(화면 확대)은 앱 안의 동작으로 바꿔 쓴다.
 function buildMenu() {
-  const cmd = (label, accelerator, name) => ({ label, accelerator, click: () => send('menu:cmd', name) });
+  // 앱 밖으로 꺼낸 대화상자 창이 앞에 있으면 터미널 명령을 보내지 않는다. Cmd+W 는 그 창을 닫고, Cmd+A 는 그 창의 전체 선택이다.
+  const cmd = (label, accelerator, name) => ({
+    label, accelerator,
+    click: (_item, focused) => {
+      if (focused && win && focused !== win) {
+        if (name === 'closePane') focused.close();
+        else if (name === 'selectAll') focused.webContents.selectAll();
+        return;
+      }
+      send('menu:cmd', name);
+    },
+  });
   const sep = { type: 'separator' };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {
@@ -414,6 +511,15 @@ function setLang(code) {
   send('ui:lang', i18n.getLang());
 }
 
+// 앱 밖으로 꺼낸 대화상자 창들. 앱 창에 붙이지 않으므로(끌 때 끊김) 여기서 직접 챙긴다:
+// 앱을 쓰는 동안에는 앱 창을 눌러도 가려지지 않게 위에 띄우고, 다른 앱으로 넘어가면 그 앱을 가리지 않게 내린다.
+// 앱 창을 접으면 같이 숨기고, 앱 창이 닫히면 같이 닫는다.
+const dialogs = new Set();
+const eachDialog = (fn) => { for (const d of dialogs) if (!d.isDestroyed()) fn(d); };
+const floatDialogs = (on) => eachDialog((d) => d.setAlwaysOnTop(on, 'floating'));
+app.on('did-become-active', () => floatDialogs(true));
+app.on('did-resign-active', () => floatDialogs(false));
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 560,
@@ -426,7 +532,47 @@ function createWindow() {
     },
   });
   win.loadFile(INDEX_HTML);
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // 대화상자를 앱 밖으로 꺼내는 빈 창(about:blank, 이름 soldeck-dlg-*)만 연다. 내용은 앱 화면의 코드가 채우고,
+  // 그 창은 다른 곳으로 이동하거나 창을 더 열 수 없다. preload 는 file: 문서에만 API 를 열어 주므로 이 창에는 API 가 없다.
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url !== 'about:blank' || !/^soldeck-dlg-[A-Za-z]+-\d+$/.test(frameName)) return { action: 'deny' };
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        // 크기와 자리는 화면 쪽이 내용에 맞춰 정해 window.open 에 넘긴다. 모양은 앱 본체처럼 제목 줄 없이 신호등 버튼만 둔다.
+        // parent 로 앱 창에 붙이지 않는다: macOS 의 부속 창은 끌 때 커서를 약 120ms 늦게 따라와 뚝뚝 끊긴다 (붙이지 않으면 10ms 안팎).
+        // 대신 아래 floatDialogs 로 앱을 쓰는 동안만 다른 창 위에 띄운다.
+        minWidth: 320, minHeight: 120,
+        minimizable: false, maximizable: false, fullscreenable: false, backgroundColor: '#232428',
+        titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 13, y: 12 },
+        show: false, // 아래 did-create-window 에서 상황에 맞게 띄운다
+        // webPreferences 는 앱 창의 것(sandbox, contextIsolation)을 그대로 물려받는다. 여기서 바꾸면 빈 창이 다른 문서로 바뀌어 대화상자를 옮길 수 없다.
+      },
+    };
+  });
+  win.webContents.on('did-create-window', (child) => {
+    dialogs.add(child);
+    child.on('closed', () => dialogs.delete(child));
+    // 기억해 둔 자리가 지금은 없는 화면(뽑은 모니터)이면 앱 창이 있는 화면 가운데로 옮긴다.
+    const b = child.getBounds();
+    const onScreen = screen.getAllDisplays().some(({ workArea: a }) => b.x + b.width > a.x + 80 && b.x < a.x + a.width - 80 && b.y >= a.y - 10 && b.y < a.y + a.height - 40);
+    if (!onScreen && win) {
+      const a = screen.getDisplayMatching(win.getBounds()).workArea;
+      child.setPosition(Math.round(a.x + (a.width - b.width) / 2), Math.round(a.y + Math.max(0, (a.height - b.height) / 3)));
+    }
+    // 앱을 쓰는 중이면 앞에 띄운다. 다른 앱을 쓰는 중에 뜨는 창(작업 도중의 비밀번호 물음 등)은 포커스를 빼앗지 않는다:
+    // 빼앗으면 다른 앱에 치던 글자가 이 창의 입력 칸으로 들어간다.
+    if (BrowserWindow.getFocusedWindow()) {
+      child.setAlwaysOnTop(true, 'floating');
+      child.show();
+    } else {
+      child.showInactive();
+    }
+    child.setMenuBarVisibility(false);
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    child.webContents.on('will-navigate', (e) => e.preventDefault());
+    child.webContents.on('will-redirect', (e) => e.preventDefault());
+  });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('close', (e) => {
     const n = ssh.count();
@@ -440,7 +586,10 @@ function createWindow() {
   // 전체 화면에서는 신호등 버튼이 없으므로 그 자리를 비우지 않게 화면에 알린다.
   win.on('enter-full-screen', () => send('ui:fullscreen', true));
   win.on('leave-full-screen', () => send('ui:fullscreen', false));
+  win.on('minimize', () => eachDialog((d) => d.hide()));
+  win.on('restore', () => eachDialog((d) => d.showInactive()));
   win.on('closed', () => {
+    eachDialog((d) => d.destroy());
     ssh.closeAll();
     for (const resolve of pendingPrompts.values()) resolve(null);
     pendingPrompts.clear();
