@@ -116,6 +116,28 @@
     "Clear Screen",
   "동시 입력 켜기/끄기":
     "Toggle Broadcast Input",
+  "찾기...":
+    "Find...",
+  "위로 찾기":
+    "Find Up",
+  "아래로 찾기":
+    "Find Down",
+  "터미널에서 찾기":
+    "Find in terminal",
+  "대소문자 구분":
+    "Match case",
+  "정규식":
+    "Use regular expression",
+  "위로 찾기 (Enter, Cmd+G)":
+    "Find up (Enter, Cmd+G)",
+  "아래로 찾기 (Shift+Enter, Cmd+Shift+G)":
+    "Find down (Shift+Enter, Cmd+Shift+G)",
+  "정규식 오류":
+    "Regex error",
+  "결과 없음":
+    "No results",
+  "빈 글자와도 맞는 식은 쓸 수 없습니다":
+    "An expression that matches empty text cannot be used",
   "보기":
     "View",
   "SFTP 패널":

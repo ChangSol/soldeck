@@ -545,7 +545,8 @@ function buildMenu() {
         cmd(tr`이전 탭`, 'CmdOrCtrl+Shift+[', 'prevTab'), cmd(tr`다음 탭`, 'CmdOrCtrl+Shift+]', 'nextTab'),
         cmd(tr`왼쪽 창으로`, 'CmdOrCtrl+Alt+Left', 'paneLeft'), cmd(tr`오른쪽 창으로`, 'CmdOrCtrl+Alt+Right', 'paneRight'),
         cmd(tr`위쪽 창으로`, 'CmdOrCtrl+Alt+Up', 'paneUp'), cmd(tr`아래쪽 창으로`, 'CmdOrCtrl+Alt+Down', 'paneDown'), sep,
-        cmd(tr`화면 지우기`, 'CmdOrCtrl+K', 'clear'), cmd(tr`동시 입력 켜기/끄기`, 'CmdOrCtrl+Shift+I', 'broadcast'),
+        cmd(tr`화면 지우기`, 'CmdOrCtrl+K', 'clear'), cmd(tr`동시 입력 켜기/끄기`, 'CmdOrCtrl+Shift+I', 'broadcast'), sep,
+        cmd(tr`찾기...`, 'CmdOrCtrl+F', 'find'), cmd(tr`위로 찾기`, 'CmdOrCtrl+G', 'findUp'), cmd(tr`아래로 찾기`, 'CmdOrCtrl+Shift+G', 'findDown'),
       ],
     },
     {
