@@ -19,7 +19,7 @@ const [out] = await packager({
   icon: path.join(root, 'assets', 'icon.icns'),
   // "업데이트 확인"이 업데이트 명령을 알려 줄 때 쓰도록, 이 소스 폴더의 위치를 앱 안에 적어 둔다 (이 Mac 에서 만든 앱에만 들어간다).
   afterCopy: [({ buildPath }) => fs.writeFileSync(path.join(buildPath, 'build-info.json'), JSON.stringify({ source: root }))],
-  ignore: [/^\/(dist|test|scripts|assets|release-notes|\.github)($|\/)/, /^\/\.(npmrc|gitignore)$/],
+  ignore: [/^\/(dist|test|scripts|docs|assets|release-notes|\.github)($|\/)/, /^\/\.(npmrc|gitignore)$/],
 });
 
 const appPath = path.join(out, 'SolDeck.app');

@@ -3,6 +3,8 @@
 세션 트리, 탭/분할 터미널, 동시 입력, SFTP, 점프 호스트를 지원하는 macOS용 SSH 클라이언트.
 Electron, xterm.js, ssh2 로 만들었다.
 
+![SolDeck 화면: 개발 서버 세 대를 한 탭에 분할로 열고 동시 입력, 오른쪽은 SFTP](docs/images/main.png)
+
 ## 기능
 
 - 세션 트리: 폴더와 하위 폴더, 검색, `~/.ssh/config` 가져오기
@@ -19,6 +21,24 @@ Electron, xterm.js, ssh2 로 만들었다.
 - 언어: 한국어(기본), 영어
 - 정보 창: 메뉴 "SolDeck > SolDeck 정보"에서 버전, 구성 요소(Electron, Chromium, Node.js)와 함께 배포하는 오픈소스의 버전과 라이선스 확인
 - 호스트 키 확인: 첫 접속 때 지문 확인, 이후 바뀌면 차단
+
+## 화면
+
+운영 세션은 목록, 탭, 터미널 창에 빨간색으로 표시된다.
+
+![운영 세션 표시](docs/images/env-prod.png)
+
+작업 편집 창. 파일을 올릴 폴더와 터미널에 입력할 단계를 정한다.
+
+![작업 편집 창](docs/images/task-edit.png)
+
+작업을 실행하는 동안 터미널 창 머리줄에 진행 단계가 보인다. "명령 (Enter 는 직접)" 단계에서는 입력만 해 두고 Enter 를 기다린다.
+
+![작업 실행 중](docs/images/task-run.png)
+
+실행 기록에는 결과와 그때의 터미널 출력이 남는다.
+
+![작업 실행 기록](docs/images/task-history.png)
 
 ## 요구 사항
 
