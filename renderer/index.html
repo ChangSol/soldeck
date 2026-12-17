@@ -16,6 +16,7 @@
     </div>
     <button id="btnSidebar" class="icon-btn" title="왼쪽 사이드바 표시/숨기기 (Cmd+Shift+B)"></button>
     <span class="title-space"></span>
+    <button id="btnUpdate" hidden title="새 버전이 나왔습니다. 누르면 업데이트 창을 엽니다."></button>
     <button id="btnSftp" class="icon-btn" title="SFTP 패널 표시/숨기기 (Cmd+B)"></button>
   </div>
   <div id="cols">
@@ -27,6 +28,7 @@
     </div>
     <input id="treeFilter" type="search" placeholder="이름 또는 호스트 검색">
     <div id="tree"></div>
+    <div class="hresizer" id="taskResizer" title="위아래로 끌어 작업 구역의 높이를 바꿉니다. 두 번 누르면 내용에 맞춥니다."></div>
     <div class="side-head snip-head">
       <span class="side-title fold" title="누르면 파일을 골라 서버에 올리고, 저장해 둔 명령을 그 터미널에 차례로 입력합니다. (예: jar 배포) 제목을 눌러 접거나 폅니다." id="taskTitle">작업</span>
       <button id="btnTaskFile" title="작업 내보내기, 가져오기"></button>
@@ -85,7 +87,17 @@
   <form id="sessionForm" autocomplete="off">
     <h3 id="sessionDlgTitle">세션</h3>
     <label>이름<input name="name" placeholder="비우면 호스트 이름을 씁니다"></label>
-    <label>폴더<input name="folder" list="folderList" placeholder="예: 회사/dev"></label>
+    <div class="row">
+      <label class="grow">폴더<input name="folder" list="folderList" placeholder="예: 회사/dev"></label>
+      <label class="w110" title="목록, 탭, 터미널 창에 색으로 표시합니다. 운영으로 정하면 작업 실행, 동시 입력, 여러 줄 붙여넣기 전에 한 번 더 확인받습니다.">환경
+        <select name="env">
+          <option value="">지정 안 함</option>
+          <option value="dev">개발</option>
+          <option value="qa">QA</option>
+          <option value="prod">운영</option>
+        </select>
+      </label>
+    </div>
     <datalist id="folderList"></datalist>
     <div class="row">
       <label class="grow">호스트<input name="host" required></label>

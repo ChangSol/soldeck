@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
-const EVENTS = ['term:data', 'term:status', 'term:closed', 'sftp:progress', 'op:log', 'auto:progress', 'ui:prompt', 'ui:error', 'ui:lang', 'ui:fullscreen', 'menu:cmd', 'run:output'];
+const EVENTS = ['term:data', 'term:status', 'term:closed', 'sftp:progress', 'op:log', 'auto:progress', 'ui:prompt', 'ui:error', 'ui:lang', 'ui:fullscreen', 'menu:cmd', 'run:output', 'ui:update'];
 
 // 앱 화면(file:)에만 API 를 연다. 대화상자를 꺼내 띄우는 빈 창(about:blank)에는 열지 않는다.
 if (location.protocol === 'file:') contextBridge.exposeInMainWorld('api', {
@@ -19,7 +19,10 @@ if (location.protocol === 'file:') contextBridge.exposeInMainWorld('api', {
     deleteSnippet: invoke('store:deleteSnippet'),
     saveDeploy: invoke('store:saveDeploy'),
     duplicateDeploy: invoke('store:duplicateDeploy'),
-    reorderDeploys: invoke('store:reorderDeploys'),
+    moveTask: invoke('store:moveTask'),
+    addTaskFolder: invoke('store:addTaskFolder'),
+    renameTaskFolder: invoke('store:renameTaskFolder'),
+    deleteTaskFolder: invoke('store:deleteTaskFolder'),
     deleteDeploy: invoke('store:deleteDeploy'),
     deployRuns: invoke('store:deployRuns'),
     deployRunOutput: invoke('store:deployRunOutput'),

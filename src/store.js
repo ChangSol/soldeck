@@ -33,6 +33,8 @@ function normalize(d) {
   d.settings ||= {};
   if (!Array.isArray(d.runs)) d.runs = [];
   if (!d.order || typeof d.order !== 'object' || Array.isArray(d.order)) d.order = {};
+  if (!Array.isArray(d.taskFolders)) d.taskFolders = [];
+  if (!Array.isArray(d.taskRoot)) d.taskRoot = [];
   // 세션 순서는 사용자가 끌어서 정한다 (저장된 순서 그대로 보인다). 예전에는 화면에서 이름순으로 보였으므로,
   // 처음 한 번만 이름순으로 맞춰 두어 보이던 순서가 바뀌지 않게 한다.
   if (!d.settings.manualOrder) {
@@ -194,6 +196,7 @@ function publicState() {
     snippets: d.snippets,
     lang: getLang(),
     deploys: d.deploys.map(({ steps, lastFile, ...dp }) => ({ ...dp, steps: publicSteps(steps) })),
+    taskTree: taskTree(),
   };
 }
 
@@ -213,6 +216,8 @@ function saveSession(input) {
     folder: normFolder(input.folder),
     jumpId: input.jumpId || null,
     legacy: !!input.legacy,
+    // 환경(개발, QA, 운영): 화면에 색으로 표시하고, 운영이면 위험한 동작 전에 한 번 더 확인받는다.
+    env: ['dev', 'qa', 'prod'].includes(input.env) ? input.env : '',
     secret: { ...(prev?.secret || {}) },
     steps: normSteps(input.steps, prev),
   };
@@ -415,7 +420,9 @@ function saveDeploy(input) {
   const session = input?.sessionId ? getSession(input.sessionId) : null;
   if (input?.sessionId && !session) throw new Error(tr`작업에 지정한 세션을 찾을 수 없습니다`);
   if (session?.steps?.length) throw new Error(tr`"접속 후 자동 입력"이 있는 세션은 작업에 지정할 수 없습니다. 터미널이 다른 서버로 넘어가면 파일과 명령이 어긋납니다`);
-  const dp = { id: prev ? prev.id : crypto.randomUUID(), name: str(input?.name, 60) || tr`작업`, sessionId: session ? session.id : null, upload, remoteDir, hosts, steps, lastFile: prev?.lastFile || '' };
+  const dp = { id: prev ? prev.id : crypto.randomUUID(), name: str(input?.name, 60) || tr`작업`, sessionId: session ? session.id : null, upload, remoteDir, hosts, steps, lastFile: prev?.lastFile || '',
+    // 폴더는 끌어서 옮긴다. 고칠 때는 있던 자리를 지키고, 새로 만들 때만 받은 폴더(폴더 메뉴의 "여기에 새 작업")에 둔다.
+    folder: prev ? prev.folder || '' : d.taskFolders.includes(input?.folder) ? input.folder : '' };
   if (prev) d.deploys[d.deploys.indexOf(prev)] = dp;
   else if (d.deploys.length >= MAX_DEPLOYS) throw new Error(tr`작업은 ${MAX_DEPLOYS}개까지 저장할 수 있습니다`);
   else d.deploys.push(dp);
@@ -497,17 +504,113 @@ function duplicateDeploy(id) {
   if (d.deploys.length >= MAX_DEPLOYS) throw new Error(tr`작업은 ${MAX_DEPLOYS}개까지 저장할 수 있습니다`);
   const copy = { ...src, hosts: [...src.hosts], steps: src.steps.map((st) => ({ ...st, id: crypto.randomUUID() })), id: crypto.randomUUID(), name: str(tr`${src.name} (복사)`, 60), lastFile: '' };
   d.deploys.splice(d.deploys.indexOf(src) + 1, 0, copy);
+  // 맨 위 단계의 작업이면 순서 목록에서도 원본 바로 아래에 둔다 (폴더 안은 배열 순서가 곧 순서다).
+  if (!d.taskFolders.includes(src.folder)) {
+    const list = taskTree().root.filter((k) => k !== `t:${copy.id}`);
+    list.splice(list.indexOf(`t:${src.id}`) + 1, 0, `t:${copy.id}`);
+    d.taskRoot = list;
+  }
   save();
   return copy;
 }
 
-// 작업 목록의 순서를 바꾼다. ids 에 없는 작업은 원래 순서대로 뒤에 둔다 (모르는 id 는 무시한다).
-function reorderDeploys(ids) {
+// ---- 작업 폴더와 순서 ----
+// 작업은 맨 위 단계나 폴더(한 단계) 안에 둔다. 맨 위 단계에는 작업과 폴더가 섞여 놓이고, 그 순서는 d.taskRoot 에
+// 열쇠('t:<작업 id>', 'g:<폴더 이름>')로 적는다. 폴더 안의 작업 순서는 d.deploys 배열의 순서다.
+// 폴더 목록은 d.taskFolders 에 따로 둔다 (빈 폴더도 남아야 하므로). 적히지 않은 줄은 뒤에 붙는다: 폴더 먼저, 그다음 작업.
+const MAX_TASK_FOLDERS = 30;
+function taskTree() {
   const d = load();
-  const want = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : [];
-  const byId = new Map(d.deploys.map((dp) => [dp.id, dp]));
-  const front = [...new Set(want)].map((id) => byId.get(id)).filter(Boolean);
-  d.deploys = [...front, ...d.deploys.filter((dp) => !front.includes(dp))];
+  const inFolder = (dp) => d.taskFolders.includes(dp.folder);
+  const natural = [...d.taskFolders.map((f) => `g:${f}`), ...d.deploys.filter((dp) => !inFolder(dp)).map((dp) => `t:${dp.id}`)];
+  const listed = d.taskRoot.filter((k) => natural.includes(k));
+  return {
+    root: [...new Set([...listed, ...natural])],
+    folders: d.taskFolders.map((name) => ({ name, ids: d.deploys.filter((dp) => dp.folder === name).map((dp) => dp.id) })),
+  };
+}
+
+function taskFolderName(name) {
+  const n = str(name, 60);
+  if (!n) throw new Error(tr`폴더 이름을 입력하세요`);
+  if (CONTROL.test(n)) throw new Error(tr`폴더 이름에 제어 문자가 들어 있습니다`);
+  return n;
+}
+
+function addTaskFolder(name) {
+  const d = load();
+  const n = taskFolderName(name);
+  if (d.taskFolders.includes(n)) throw new Error(tr`같은 이름의 폴더가 이미 있습니다`);
+  if (d.taskFolders.length >= MAX_TASK_FOLDERS) throw new Error(tr`작업 폴더는 ${MAX_TASK_FOLDERS}개까지 만들 수 있습니다`);
+  d.taskFolders.push(n);
+  save();
+  return n;
+}
+
+function renameTaskFolder(name, next) {
+  const d = load();
+  const at = d.taskFolders.indexOf(String(name));
+  if (at < 0) throw new Error(tr`폴더를 찾을 수 없습니다`);
+  const n = taskFolderName(next);
+  if (n === name) return n;
+  if (d.taskFolders.includes(n)) throw new Error(tr`같은 이름의 폴더가 이미 있습니다`);
+  d.taskFolders[at] = n;
+  for (const dp of d.deploys) if (dp.folder === name) dp.folder = n;
+  d.taskRoot = d.taskRoot.map((k) => (k === `g:${name}` ? `g:${n}` : k));
+  save();
+  return n;
+}
+
+// 폴더를 지운다. 안에 있던 작업은 지우지 않고, 폴더가 있던 자리에 그대로 꺼내 놓는다.
+function deleteTaskFolder(name) {
+  const d = load();
+  if (!d.taskFolders.includes(String(name))) return;
+  const root = taskTree().root;
+  const inside = d.deploys.filter((dp) => dp.folder === name);
+  const at = root.indexOf(`g:${name}`);
+  root.splice(at, 1, ...inside.map((dp) => `t:${dp.id}`));
+  for (const dp of inside) dp.folder = '';
+  d.taskFolders = d.taskFolders.filter((f) => f !== name);
+  d.taskRoot = root;
+  save();
+}
+
+// 줄(key: 't:<작업 id>' 또는 'g:<폴더 이름>')을 folder(맨 위는 '') 안의 beforeKey 줄 앞으로 옮긴다. beforeKey 가 없으면 맨 끝에 둔다.
+// 폴더는 맨 위 단계에만 둘 수 있다.
+function moveTask(key, folder, beforeKey) {
+  const d = load();
+  const f = String(folder ?? '');
+  if (f && !d.taskFolders.includes(f)) throw new Error(tr`폴더를 찾을 수 없습니다`);
+  const k = String(key);
+  const before = typeof beforeKey === 'string' ? beforeKey : '';
+  const root = taskTree().root.filter((x) => x !== k);
+  const placeInRoot = () => {
+    const at = before ? root.indexOf(before) : -1;
+    if (at >= 0) root.splice(at, 0, k);
+    else root.push(k);
+  };
+  if (k.startsWith('t:')) {
+    const dp = getDeploy(k.slice(2));
+    if (!dp) throw new Error(tr`작업을 찾을 수 없습니다`);
+    d.deploys.splice(d.deploys.indexOf(dp), 1);
+    dp.folder = f;
+    if (f) {
+      const target = before.startsWith('t:') ? d.deploys.find((x) => x.id === before.slice(2) && x.folder === f) : null;
+      let last = -1;
+      d.deploys.forEach((x, i) => { if (x.folder === f) last = i; });
+      d.deploys.splice(target ? d.deploys.indexOf(target) : last < 0 ? d.deploys.length : last + 1, 0, dp);
+    } else {
+      d.deploys.push(dp);
+      placeInRoot();
+    }
+  } else if (k.startsWith('g:')) {
+    if (!d.taskFolders.includes(k.slice(2))) throw new Error(tr`폴더를 찾을 수 없습니다`);
+    if (f) throw new Error(tr`폴더 안에 폴더를 넣을 수 없습니다`);
+    placeInRoot();
+  } else {
+    throw new Error(tr`옮길 수 없는 항목입니다`);
+  }
+  d.taskRoot = root;
   save();
 }
 
@@ -553,6 +656,23 @@ function setLang(lang) {
   save();
 }
 
+// 업데이트 알림: 자동 확인을 켰는지, 마지막으로 확인한 때와 그때 본 최신 버전.
+// 본 버전을 적어 두는 것은 하루에 한 번만 묻고도 그 사이에 켤 때마다 알릴 수 있게 하기 위해서다.
+function getUpdateInfo() {
+  const s = load().settings;
+  return { auto: s.autoUpdate !== false, at: Number(s.updateAt) || 0, version: typeof s.updateSeen === 'string' ? s.updateSeen : '' };
+}
+function setAutoUpdate(on) {
+  load().settings.autoUpdate = !!on;
+  save();
+}
+function setUpdateSeen(version) {
+  const s = load().settings;
+  s.updateAt = Date.now();
+  s.updateSeen = str(version, 20);
+  save();
+}
+
 const getKnownHost = (id) => load().knownHosts[id] || null;
 function setKnownHost(id, fp) {
   load().knownHosts[id] = fp;
@@ -562,5 +682,5 @@ function setKnownHost(id, fp) {
 module.exports = {
   load, resetWithBackup, publicState, getSession, getSecret, getLoginSteps, saveSession, duplicateSession, moveItem, deleteSession,
   addFolder, renameFolder, deleteFolder, saveSnippet, deleteSnippet, getSnippet, getKnownHost, setKnownHost,
-  saveDeploy, duplicateDeploy, reorderDeploys, exportDeploys, deleteDeploy, getDeploy, getDeploySteps, setDeployFile, getLang, setLang, addDeployRun, getDeployRuns, clearDeployRuns, saveRunOutput, getRunOutput,
+  saveDeploy, duplicateDeploy, moveTask, addTaskFolder, renameTaskFolder, deleteTaskFolder, exportDeploys, deleteDeploy, getDeploy, getDeploySteps, setDeployFile, getLang, setLang, getUpdateInfo, setAutoUpdate, setUpdateSeen, addDeployRun, getDeployRuns, clearDeployRuns, saveRunOutput, getRunOutput,
 };

@@ -91,17 +91,33 @@ input:focus, select:focus { border-color: var(--accent); }
 .node .caret .ic { width: 14px; height: 14px; margin: 0; stroke-width: 1.8; }
 .node .dot { width: 7px; height: 7px; border-radius: 50%; background: #555962; flex: none; margin: 0 2px 0 3px; }
 .node.live .dot { background: var(--ok); }
+/* 환경 표시: 운영 빨강, QA 노랑, 개발 초록 */
+.env { flex: none; font-size: 10px; font-weight: 600; line-height: 15px; padding: 0 6px; border-radius: 8px; color: #16171a; }
+.env-prod.env, .env-dot.env-prod { background: var(--danger); }
+.env-qa.env, .env-dot.env-qa { background: var(--warn); }
+.env-dev.env, .env-dot.env-dev { background: var(--ok); }
+.env.env-prod { color: #fff; }
+.env-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.pane-env { flex: none; display: flex; }
+.pane-env:empty { display: none; }
+.pane.env-prod > .pane-head { box-shadow: inset 3px 0 0 var(--danger), inset 0 -1px 0 var(--danger); }
+.pane.env-qa > .pane-head { box-shadow: inset 3px 0 0 var(--warn); }
+.pane.env-dev > .pane-head { box-shadow: inset 3px 0 0 var(--ok); }
+dialog .w110 { width: 110px; }
 .tree-grip { flex: none; display: flex; align-items: center; color: var(--dim); cursor: grab; opacity: .7; }
 .tree-grip .ic { width: 13px; height: 13px; margin: 0; }
 .node:hover .tree-grip { opacity: 1; color: var(--text); }
 .node.dragging { opacity: .45; }
 .node.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .node.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
-.node.folder.drop-into { background: var(--panel2); box-shadow: inset 0 0 0 1px var(--accent); }
+.node.drop-into { background: var(--panel2); box-shadow: inset 0 0 0 1px var(--accent); }
 .tree-empty { color: var(--dim); padding: 14px 12px; line-height: 1.6; white-space: normal; }
 
 .resizer { width: 4px; flex: none; cursor: col-resize; background: var(--line); }
 .resizer:hover, body.dragging .resizer.active { background: var(--accent); }
+.hresizer { height: 4px; flex: none; cursor: row-resize; background: var(--line); }
+.hresizer:hover, body.dragging .hresizer.active { background: var(--accent); }
+.hresizer:has(~ #deploys[hidden]) { display: none; }
 
 /* ---------- main ---------- */
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -110,6 +126,8 @@ input:focus, select:focus { border-color: var(--accent); }
 body.fullscreen #titlebar { padding-left: 10px; }
 #titlebar button { -webkit-app-region: no-drag; }
 #titlebar .title-space { flex: 1; }
+#btnUpdate { margin-right: 8px; padding: 1px 9px; font-size: 11px; color: #fff; background: var(--accent); border-color: var(--accent); border-radius: 10px; }
+#btnUpdate:hover { filter: brightness(1.12); }
 #titlebar button.icon-btn { padding: 2px 6px; }
 #topbar { display: flex; align-items: stretch; background: var(--panel); border-bottom: 1px solid var(--line); height: 36px; flex: none; }
 #brand { display: flex; align-items: center; gap: 6px; padding-right: 4px; flex: none; }
@@ -327,7 +345,7 @@ dialog .step .step-grip:hover { color: var(--text); }
 dialog .step.dragging { opacity: .45; }
 #sessionDlg { width: 480px; }
 
-.snip-head { border-top: 1px solid var(--line); }
+.snip-head { border-top: 0; }
 #snippetsDlg { width: 560px; }
 #snippets { max-height: 52vh; overflow-y: auto; margin: 8px 0 12px; }
 .snip-row { display: flex; align-items: center; gap: 6px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
@@ -341,7 +359,9 @@ dialog .step.dragging { opacity: .45; }
 .task-grip { flex: none; display: flex; align-items: center; color: var(--dim); cursor: grab; opacity: .7; }
 .task-grip .ic { width: 14px; height: 14px; margin: 0; }
 .node.task:hover .task-grip { opacity: 1; color: var(--text); }
-.node.task.dragging { opacity: .45; }
+.node.task.in-folder { padding-left: 26px; }
+.node.task-folder { padding-left: 10px; gap: 8px; }
+.node.task-folder .sub { font-weight: 400; }
 .task-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .task-text .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-run { flex: none; padding: 3px 7px; color: var(--ok); }

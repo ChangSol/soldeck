@@ -155,7 +155,7 @@ const setPref = (key, value) => {
 // ---------- state ----------
 const S = {
   sessions: [], folders: [], snippets: [], deploys: [], tabs: [], activeTab: null, panes: new Map(),
-  collapsed: new Set(), order: {}, filter: '', sftpOpen: false, sideOpen: true, follow: pref('follow', true) !== false,
+  collapsed: new Set(), order: {}, taskTree: { root: [], folders: [] }, taskCollapsed: new Set(), filter: '', sftpOpen: false, sideOpen: true, follow: pref('follow', true) !== false,
   fontSize: 13,
 };
 const FONT_SIZE = { min: 9, max: 24, base: 13 };
@@ -178,8 +178,10 @@ function applyState(state) {
   S.sessions = state.sessions;
   S.folders = state.folders;
   S.order = state.order || {};
+  syncEnv();
   S.snippets = state.snippets || [];
   S.deploys = state.deploys || [];
+  S.taskTree = state.taskTree || { root: S.deploys.map((dp) => `t:${dp.id}`), folders: [] };
   if (state.lang && state.lang !== I18N.getLang()) return setLang(state.lang);
   renderTree();
   renderSnippets();
@@ -424,6 +426,24 @@ api.on('ui:prompt', async ({ id, text, secret }) => {
 const parentOf = (f) => (f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '');
 const sessionsIn = (folder) => S.sessions.filter((s) => (s.folder || '') === folder || (s.folder || '').startsWith(`${folder}/`));
 
+// ---------- 환경 (개발, QA, 운영) ----------
+// 세션에 정해 둔 환경을 목록, 탭, 터미널 창에 색으로 보여 준다. 운영 세션은 되돌리기 어려운 동작(작업 실행, 동시 입력 켜기,
+// 여러 줄 붙여넣기) 전에 한 번 더 확인받는다. 환경을 정하지 않은 세션은 전과 똑같이 동작한다.
+const ENV_NAMES = { dev: () => tr`개발`, qa: () => 'QA', prod: () => tr`운영` };
+const envOf = (sessionId) => { const env = sessionById(sessionId)?.env; return Object.hasOwn(ENV_NAMES, env) ? env : ''; };
+const envBadge = (env) => (env ? h('span', { class: `env env-${env}` }, ENV_NAMES[env]()) : null);
+const isProd = (pane) => envOf(pane?.sessionId) === 'prod';
+// 열려 있는 터미널 창의 표시를 지금의 세션 설정에 맞춘다 (세션을 고친 뒤에도 바로 반영되게).
+function syncEnv() {
+  for (const pane of S.panes.values()) {
+    const env = envOf(pane.sessionId);
+    pane.el.classList.remove('env-dev', 'env-qa', 'env-prod');
+    if (env) pane.el.classList.add(`env-${env}`);
+    $('.pane-env', pane.el).replaceChildren(...[envBadge(env)].filter(Boolean));
+  }
+  renderTabs();
+}
+
 // 세션과 폴더 줄을 끌어 자리를 바꾼다. 폴더와 세션은 한 단계 안에서 자유롭게 섞어 놓을 수 있다.
 // - 줄의 위쪽이나 아래쪽에 놓으면 그 줄의 앞이나 뒤로 간다 (다른 폴더의 줄이면 그 폴더로 옮겨진다).
 // - 폴더 줄의 가운데에 놓으면 그 폴더 안으로 들어간다. 목록의 빈 곳에 놓으면 맨 위 단계의 끝으로 간다.
@@ -534,7 +554,7 @@ function renderTree() {
     ...(q ? {} : rowDrag(`s:${s.id}`)),
     ondragover: (e) => dragOverRow(e, `s:${s.id}`, s.folder || '', null),
   }, grip(tr`끌어서 순서를 바꾸거나 폴더로 옮기기`),
-  h('span', { class: 'dot' }), h('span', { class: 'label' }, s.name), s.name !== s.host && h('span', { class: 'sub' }, s.host));
+  h('span', { class: 'dot' }), h('span', { class: 'label' }, s.name), envBadge(envOf(s.id)), s.name !== s.host && h('span', { class: 'sub' }, s.host));
 
   // 한 폴더 바로 아래의 줄들을 정해 둔 순서대로 그린다. 검색 중에는 맞는 세션이 있는 폴더만 남긴다.
   const build = (folder, depth) => {
@@ -672,43 +692,101 @@ $('#snippetForm').addEventListener('submit', async (e) => {
 });
 
 // ---------- 작업 (파일 올리고 명령 실행) ----------
-// 작업 줄을 끌어 순서를 바꾼다. 지나가는 줄의 위나 아래로 바로 옮겨 보이고, 놓으면 그 순서를 저장한다.
-let draggingTask = null;
-const taskDrag = {
+// 작업 목록: 맨 위 단계에 작업과 폴더가 섞여 놓이고, 폴더(한 단계) 안에 작업을 넣을 수 있다.
+// 줄을 끌어 자리를 바꾼다: 줄의 위쪽이나 아래쪽에 놓으면 그 앞이나 뒤로, 폴더 줄의 가운데에 놓으면 그 폴더 안으로 들어간다.
+// 줄의 열쇠: 작업은 't:<id>', 폴더는 'g:<이름>'. S.taskTree 가 순서다 ({ root: [열쇠], folders: [{ name, ids }] }).
+let taskDragKey = null;
+let taskDropAt = null; // { folder, beforeKey }
+const taskKeys = (folder) => (folder ? (S.taskTree.folders.find((f) => f.name === folder)?.ids || []).map((id) => `t:${id}`) : S.taskTree.root);
+function markTaskDrop(el, cls) {
+  for (const n of $$('#deploys .drop-before, #deploys .drop-after, #deploys .drop-into')) n.classList.remove('drop-before', 'drop-after', 'drop-into');
+  if (el) el.classList.add(cls);
+}
+function taskDragOver(e, key, parent, intoFolder) {
+  if (!taskDragKey || key === taskDragKey) return;
+  const draggingFolder = taskDragKey.startsWith('g:');
+  if (draggingFolder && parent) return; // 폴더는 맨 위 단계에만 둔다
+  const el = e.currentTarget;
+  const r = el.getBoundingClientRect();
+  const y = (e.clientY - r.top) / r.height;
+  const zone = intoFolder != null && !draggingFolder && y > 0.3 && y < 0.7 ? 'into' : y < 0.5 ? 'before' : 'after';
+  let at;
+  if (zone === 'into') {
+    at = { folder: intoFolder, beforeKey: null };
+  } else {
+    const keys = taskKeys(parent).filter((k) => k !== taskDragKey);
+    at = { folder: parent, beforeKey: zone === 'before' ? key : keys[keys.indexOf(key) + 1] || null };
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  e.dataTransfer.dropEffect = 'move';
+  taskDropAt = at;
+  markTaskDrop(el, `drop-${zone}`);
+}
+const taskRowDrag = (key) => ({
   draggable: 'true',
   ondragstart: (e) => {
-    draggingTask = e.currentTarget;
-    draggingTask.classList.add('dragging');
+    taskDragKey = key;
+    taskDropAt = null;
+    e.currentTarget.classList.add('dragging');
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', '');
   },
-  ondragover: (e) => {
-    if (!draggingTask) return;
-    e.preventDefault();
-    e.stopPropagation();
-    e.dataTransfer.dropEffect = 'move';
-    const row = e.currentTarget;
-    if (row === draggingTask) return;
-    const r = row.getBoundingClientRect();
-    if (e.clientY < r.top + r.height / 2) row.before(draggingTask);
-    else row.after(draggingTask);
+  ondragend: (e) => {
+    e.currentTarget.classList.remove('dragging');
+    taskDragKey = null;
+    taskDropAt = null;
+    markTaskDrop(null);
   },
-  ondragend: () => {
-    const row = draggingTask;
-    draggingTask = null;
-    if (!row) return;
-    row.classList.remove('dragging');
-    const ids = $$('#deploys .task').map((n) => n.dataset.id);
-    if (ids.join() === S.deploys.map((dp) => dp.id).join()) return;
-    api.store.reorderDeploys(ids).then(applyState, (err) => { fail(err); renderDeploys(); });
-  },
-};
+});
+// 줄마다의 처리보다 먼저 놓을 자리를 비운다 (놓을 수 없는 줄 위에서 손을 떼면 앞서 표시한 자리로 가지 않게).
+$('#deploys').addEventListener('dragover', () => {
+  if (!taskDragKey) return;
+  taskDropAt = null;
+  markTaskDrop(null);
+}, true);
+$('#deploys').addEventListener('dragover', (e) => {
+  if (!taskDragKey || e.target !== e.currentTarget) return;
+  e.preventDefault();
+  e.stopPropagation();
+  taskDropAt = { folder: '', beforeKey: null };
+});
+$('#deploys').addEventListener('drop', (e) => {
+  if (!taskDragKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const key = taskDragKey;
+  const at = taskDropAt;
+  taskDragKey = null;
+  taskDropAt = null;
+  markTaskDrop(null);
+  if (at) api.store.moveTask(key, at.folder, at.beforeKey).then(applyState, fail);
+});
+
+async function newTaskFolder() {
+  const name = await askText({ title: tr`새 작업 폴더 이름` });
+  if (!name?.trim()) return;
+  api.store.addTaskFolder(name).then(applyState, fail);
+}
+async function renameTaskFolder(name) {
+  const next = await askText({ title: tr`폴더 "${name}"의 새 이름`, value: name });
+  if (next == null || next.trim() === name) return;
+  try {
+    const r = await api.store.renameTaskFolder(name, next);
+    if (S.taskCollapsed.delete(name)) S.taskCollapsed.add(r.name);
+    applyState(r.state);
+  } catch (e) {
+    fail(e);
+  }
+}
+
 function renderDeploys() {
   // 줄에는 이름만 보인다 (사용자 의견). 어디서 무엇에 대해 도는지는 마우스를 올리면 나오는 설명에 둔다. 실행은 오른쪽 버튼으로만 한다 (줄을 누르면 편집).
-  const nodes = S.deploys.map((dp) => {
+  const taskRow = (dp, parent) => {
     const session = sessionById(dp.sessionId);
     return h('div', {
-      class: 'node task', 'data-id': dp.id, ...taskDrag,
+      class: `node task${parent ? ' in-folder' : ''}`, 'data-id': dp.id, ...taskRowDrag(`t:${dp.id}`),
+      ondragover: (e) => taskDragOver(e, `t:${dp.id}`, parent, null),
       title: `${dp.name}\n${session ? tr`세션: ${session.name}\n` : tr`세션: 지금 선택된 터미널\n`}${dp.hosts.length ? tr`반복할 서버: ${dp.hosts.join(', ')}\n` : ''}${dp.steps.map((st) => (st.expect ? tr`(출력 확인: ${st.wait})` : st.masked ? tr`(비밀값)` : st.send)).join('\n')}`,
       onclick: () => editDeploy(dp),
       oncontextmenu: (e) => menu(e, [
@@ -722,10 +800,36 @@ function renderDeploys() {
       ]),
     },
     // 손잡이: 순서를 바꿀 수 있다는 것을 보여 준다 (가로 세 줄). 줄의 다른 곳을 잡고 끌어도 된다.
-    h('span', { class: 'task-grip', title: tr`끌어서 순서 바꾸기` }, icon('grip')),
+    h('span', { class: 'task-grip', title: tr`끌어서 순서를 바꾸거나 폴더로 옮기기` }, icon('grip')),
     h('div', { class: 'task-text' }, h('span', { class: 'label' }, dp.name)),
     h('button', { class: 'task-run', title: tr`실행`, onclick: (e) => { e.stopPropagation(); runDeploy(dp); } }, icon('play')));
-  });
+  };
+  const folderRow = (name, count, open) => h('div', {
+    class: 'node folder task-folder', 'data-folder': name, ...taskRowDrag(`g:${name}`),
+    ondragover: (e) => taskDragOver(e, `g:${name}`, '', name),
+    onclick: () => { if (S.taskCollapsed.has(name)) S.taskCollapsed.delete(name); else S.taskCollapsed.add(name); renderDeploys(); },
+    oncontextmenu: (e) => menu(e, [
+      { label: tr`여기에 새 작업`, icon: 'plus', hot: 'N', run: () => editDeploy(null, name) },
+      { label: tr`이름 바꾸기`, icon: 'edit', hot: 'E', run: () => renameTaskFolder(name) },
+      '-',
+      { label: tr`폴더 삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteTaskFolder(name).then(applyState, fail) },
+    ]),
+  }, h('span', { class: 'task-grip', title: tr`끌어서 순서 바꾸기` }, icon('grip')),
+  h('span', { class: 'caret' }, icon(open ? 'chevDown' : 'chevRight')), h('span', { class: 'label' }, name), h('span', { class: 'sub' }, String(count)));
+
+  const byId = new Map(S.deploys.map((dp) => [dp.id, dp]));
+  const nodes = [];
+  for (const key of S.taskTree.root) {
+    if (key.startsWith('g:')) {
+      const name = key.slice(2);
+      const ids = S.taskTree.folders.find((f) => f.name === name)?.ids || [];
+      const open = !S.taskCollapsed.has(name);
+      nodes.push(folderRow(name, ids.length, open));
+      if (open) nodes.push(...ids.map((id) => byId.get(id)).filter(Boolean).map((dp) => taskRow(dp, name)));
+    } else if (byId.has(key.slice(2))) {
+      nodes.push(taskRow(byId.get(key.slice(2)), ''));
+    }
+  }
   $('#deploys').replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'snip-empty' }, tr`"+ 작업"으로 파일 올리기부터 명령 실행까지 한 번에 할 작업을 만드세요. (예: jar 배포)`)]));
 }
 
@@ -761,9 +865,15 @@ async function importDeploys() {
   }
 }
 $('#btnTaskFile').onclick = (e) => menu(e, [
+  { label: tr`새 폴더...`, icon: 'newFolder', hot: 'F', run: newTaskFolder },
+  '-',
   { label: tr`가져오기...`, icon: 'download', hot: 'I', run: importDeploys },
   S.deploys.length > 0 && { label: tr`전체 내보내기... (${S.deploys.length}개)`, icon: 'upload', hot: 'E', run: () => exportDeploys(null) },
 ]);
+
+// 운영 세션에서 작업을 돌리기 전에 한 번 더 확인받는다 (이어서 나오는 내용 확인 창과는 별개다).
+const confirmProdRun = (dp, sessionName) => api.confirm(tr`운영 세션에서 작업 "${dp.name}"을(를) 실행할까요?`,
+  tr`세션 "${sessionName}"은(는) 운영으로 표시돼 있습니다. 계속하면 입력할 내용을 한 번 더 보여 줍니다.`, tr`계속`);
 
 // 파일 선택, 확인, 업로드, 단계 입력은 모두 메인 프로세스가 한다. 비밀값은 화면으로 오지 않는다.
 // 세션을 지정한 작업은 실행할 때마다 그 세션을 새 탭으로 열어 거기서 돌린다. 지정하지 않은 작업은 지금 선택된 터미널에서 돌린다.
@@ -773,6 +883,7 @@ async function runDeploy(dp) {
     const s = sessionById(dp.sessionId);
     if (!s) return toast(tr`작업에 지정한 세션을 찾을 수 없습니다`, true);
     if (s.steps?.length) return toast(tr`"접속 후 자동 입력"이 있는 세션은 작업에 지정할 수 없습니다. 터미널이 다른 서버로 넘어가면 파일과 명령이 어긋납니다`, true);
+    if (s.env === 'prod' && !await confirmProdRun(dp, s.name)) return;
     // 실행할 때마다 새 탭으로 연다 (사용자 의견). 쓰던 터미널에 명령이 섞이지 않고, 실행마다 화면이 따로 남는다.
     openTab([s.id]);
     pane = activePane();
@@ -780,13 +891,17 @@ async function runDeploy(dp) {
     if (!await paneReady(pane)) return;
   } else if (pane?.state !== 'ready') {
     return toast(tr`연결된 터미널이 없습니다. 파일을 올릴 서버(베스천) 세션을 먼저 여세요`, true);
+  } else if (isProd(pane) && !await confirmProdRun(dp, pane.name)) {
+    return;
   }
   api.deploy.run(pane.id, dp.id).then(focusActive, fail);
 }
 
 let editingDeploy = null;
-function editDeploy(dp) {
+let newDeployFolder = ''; // 폴더 메뉴의 "여기에 새 작업"으로 열었을 때 넣을 폴더
+function editDeploy(dp, folder = '') {
   editingDeploy = dp?.id || null;
+  newDeployFolder = dp ? '' : folder;
   const form = $('#deployForm');
   $('#deployDlgTitle').textContent = dp ? tr`작업 편집: ${dp.name}` : tr`새 작업`;
   $('#deployErr').textContent = '';
@@ -845,7 +960,7 @@ $('#deployForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
   try {
-    applyState(await api.store.saveDeploy({ id: editingDeploy, name: f.name.value, sessionId: f.sessionId.value, upload: f.upload.checked, remoteDir: f.remoteDir.value, hosts: f.hosts.value, steps: readSteps('#deployStepList') }));
+    applyState(await api.store.saveDeploy({ id: editingDeploy, folder: newDeployFolder, name: f.name.value, sessionId: f.sessionId.value, upload: f.upload.checked, remoteDir: f.remoteDir.value, hosts: f.hosts.value, steps: readSteps('#deployStepList') }));
     $('#deployDlg').close();
   } catch (err) {
     $('#deployErr').textContent = errMsg(err);
@@ -888,7 +1003,7 @@ function editSession(s, defaults = {}) {
   $('#sessionDlgTitle').textContent = s ? tr`세션 편집: ${s.name}` : tr`새 세션`;
   $('#sessionErr').textContent = '';
   form.reset();
-  for (const k of ['name', 'folder', 'host', 'port', 'user', 'auth', 'keyPath']) form.elements[k].value = v[k] ?? '';
+  for (const k of ['name', 'folder', 'host', 'port', 'user', 'auth', 'keyPath', 'env']) form.elements[k].value = v[k] ?? '';
   form.elements.password.placeholder = s?.hasPassword ? tr`저장됨 (바꿀 때만 입력)` : '';
   form.elements.passphrase.placeholder = s?.hasPassphrase ? tr`저장됨 (바꿀 때만 입력)` : '';
   $('#folderList').replaceChildren(...S.folders.map((f) => h('option', { value: f })));
@@ -1004,7 +1119,7 @@ $('#sessionForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
   const input = { id: editingId };
-  for (const k of ['name', 'folder', 'host', 'port', 'user', 'auth', 'keyPath', 'password', 'passphrase', 'jumpId']) input[k] = f[k].value;
+  for (const k of ['name', 'folder', 'host', 'port', 'user', 'auth', 'keyPath', 'password', 'passphrase', 'jumpId', 'env']) input[k] = f[k].value;
   input.legacy = f.legacy.checked;
   input.clearPassword = f.clearPassword.checked;
   input.clearPassphrase = f.clearPassphrase.checked;
@@ -1062,8 +1177,9 @@ function createPane(sessionId) {
       cmdItem(tr`탭 닫기`, 'closeTab', '⇧⌘W', 'close'),
     ]);
   };
-  const el = h('div', { class: 'pane', onmousedown: () => setActivePane(id) },
+  const el = h('div', { class: `pane${envOf(s.id) ? ` env-${envOf(s.id)}` : ''}`, onmousedown: () => setActivePane(id) },
     h('div', { class: 'pane-head' },
+      h('span', { class: 'pane-env' }, envBadge(envOf(s.id))),
       h('span', { class: 'pane-title' }, `${s.name}  -  ${s.user}@${s.host}`),
       autoEl,
       stateEl,
@@ -1100,16 +1216,22 @@ function createPane(sessionId) {
   });
   term.onResize(({ cols, rows }) => { if (pane.state === 'ready') api.ssh.resize(id, cols, rows); });
   // 동시 입력 중 줄바꿈이 든 내용을 붙여넣으면 모든 창에서 바로 실행되므로 먼저 확인받는다.
+  // 운영 세션에는 창이 하나여도 여러 줄 붙여넣기를 확인받는다.
   termEl.addEventListener('paste', async (e) => {
     const tab = tabById(pane.tab);
-    const count = tab?.broadcast ? tabPanes(tab).filter((p) => p.state === 'ready').length : 1;
+    const targets = tab?.broadcast ? tabPanes(tab).filter((p) => p.state === 'ready') : [pane];
+    const count = targets.length;
+    const prod = targets.filter(isProd).length;
     const text = e.clipboardData?.getData('text/plain') || '';
-    if (count < 2 || !/[\r\n]/.test(text)) return;
+    if ((count < 2 && !prod) || !/[\r\n]/.test(text)) return;
     e.preventDefault();
     e.stopPropagation();
     const lines = text.split(/\r\n|\r|\n/).filter((l) => l.length).length;
-    const ok = await api.confirm(tr`동시 입력이 켜져 있습니다. ${count}개 창에 ${lines}줄을 붙여넣을까요?`,
-      tr`줄바꿈이 들어 있어, 셸 설정에 따라 붙여넣는 즉시 모든 창에서 실행될 수 있습니다.`, tr`붙여넣기`);
+    const ok = await api.confirm(count < 2 ? tr`운영 세션에 ${lines}줄을 붙여넣을까요?`
+      : prod ? tr`동시 입력이 켜져 있습니다. 운영 세션 ${prod}개를 포함한 ${count}개 창에 ${lines}줄을 붙여넣을까요?`
+        : tr`동시 입력이 켜져 있습니다. ${count}개 창에 ${lines}줄을 붙여넣을까요?`,
+    count < 2 ? tr`줄바꿈이 들어 있어, 셸 설정에 따라 붙여넣는 즉시 실행될 수 있습니다.`
+      : tr`줄바꿈이 들어 있어, 셸 설정에 따라 붙여넣는 즉시 모든 창에서 실행될 수 있습니다.`, tr`붙여넣기`);
     if (ok && S.panes.has(pane.id)) pane.term.paste(text);
     focusActive();
   }, true);
@@ -1299,8 +1421,10 @@ function renderTabs() {
   $('#tabs').replaceChildren(...S.tabs.map((t) => {
     const panes = tabPanes(t);
     const first = panes[0]?.name || '';
+    // 탭 안에 운영 세션이 하나라도 있으면 운영으로, 그다음 QA, 개발 순으로 표시한다.
+    const tabEnv = ['prod', 'qa', 'dev'].find((env) => panes.some((p) => envOf(p.sessionId) === env)) || '';
     return h('div', {
-      class: `tab${t.id === S.activeTab ? ' active' : ''}`, onmousedown: () => activateTab(t.id), title: panes.map((p) => p.name).join(', '),
+      class: `tab${t.id === S.activeTab ? ' active' : ''}${tabEnv ? ` env-${tabEnv}` : ''}`, onmousedown: () => activateTab(t.id), title: panes.map((p) => p.name).join(', '),
       oncontextmenu: (e) => { activateTab(t.id); menu(e, [
         cmdItem(tr`탭 닫기`, 'closeTab', '⇧⌘W', 'close'),
         '-',
@@ -1308,6 +1432,7 @@ function renderTabs() {
         cmdItem(tr`다음 탭`, 'nextTab', '⇧⌘]', 'next'),
       ]); },
     },
+      tabEnv && h('span', { class: `env-dot env-${tabEnv}`, title: ENV_NAMES[tabEnv]() }),
       h('span', { class: 't' }, first),
       panes.length > 1 && h('span', { class: 'n' }, String(panes.length)),
       h('button', { class: 'x', title: tr`탭 닫기`, onmousedown: (e) => e.stopPropagation(), onclick: () => closeTab(t.id) }, '×'));
@@ -1384,9 +1509,14 @@ function closeTab(id) {
   for (const p of tabPanes(tabById(id))) closePane(p.id);
 }
 
-function toggleBroadcast() {
+async function toggleBroadcast() {
   const tab = curTab();
   if (!tab) return;
+  // 운영 세션이 든 탭에서 동시 입력을 켜면, 친 내용이 운영 서버에도 함께 들어간다. 켜기 전에 확인받는다.
+  const prod = tabPanes(tab).filter(isProd).length;
+  if (!tab.broadcast && prod && !await api.confirm(tr`운영 세션이 있는 탭에서 동시 입력을 켤까요?`,
+    tr`입력한 내용이 운영 세션 ${prod}개를 포함해 이 탭의 모든 창에 함께 들어갑니다.`, tr`동시 입력 켜기`)) return focusActive();
+  if (!S.tabs.includes(tab)) return;
   tab.broadcast = !tab.broadcast;
   tab.el.classList.toggle('broadcast', tab.broadcast);
   renderTabs();
@@ -1770,6 +1900,35 @@ function makeResizer(handle, target, fromRight, min, max) {
   });
 }
 makeResizer($('#sideResizer'), $('#sidebar'), false, 170, 480);
+
+// 작업 구역의 높이: 구역 위의 가로 띠를 위아래로 끌어 넓히거나 줄인다. 정한 높이는 다음에 켤 때도 유지한다.
+// 정하지 않았으면 내용만큼만 차지한다 (사이드바의 45%까지).
+function setTaskHeight(px) {
+  const max = Math.max(80, $('#sidebar').getBoundingClientRect().height - 220);
+  const hgt = Math.round(Math.min(max, Math.max(60, px)));
+  $('#deploys').style.height = `${hgt}px`;
+  $('#deploys').style.maxHeight = 'none';
+  return hgt;
+}
+if (Number(pref('taskHeight', 0)) > 0) setTaskHeight(Number(pref('taskHeight', 0)));
+$('#taskResizer').addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  const handle = e.currentTarget;
+  handle.classList.add('active');
+  const bottom = $('#deploys').getBoundingClientRect().bottom;
+  const head = $('#deploys').getBoundingClientRect().top - handle.getBoundingClientRect().bottom;
+  let hgt = 0;
+  drag((ev) => { hgt = setTaskHeight(bottom - ev.clientY - head); }, 'row-resize', () => {
+    handle.classList.remove('active');
+    if (hgt) setPref('taskHeight', hgt);
+  });
+});
+// 두 번 누르면 정해 둔 높이를 풀고 내용에 맞춘다.
+$('#taskResizer').addEventListener('dblclick', () => {
+  $('#deploys').style.height = '';
+  $('#deploys').style.maxHeight = '';
+  setPref('taskHeight', 0);
+});
 makeResizer($('#sftpResizer'), $('#sftp'), true, 260, 800);
 
 // ---------- 단축키 ----------
@@ -1838,6 +1997,17 @@ $('#treeFilter').addEventListener('keydown', (e) => {
   if (first) openTab([first.dataset.id]);
   else focusActive();
 });
+
+// ---------- 업데이트 알림 ----------
+// 메인 프로세스가 새 버전을 알려 오면 제목 줄에 표시한다 (없으면 null). 누르면 업데이트 확인 창을 연다.
+let updateVersion = null;
+function showUpdateNotice() {
+  $('#btnUpdate').hidden = !updateVersion;
+  $('#btnUpdate').textContent = updateVersion ? tr`업데이트 ${updateVersion}` : '';
+}
+relabel.push(showUpdateNotice);
+api.on('ui:update', (version) => { updateVersion = typeof version === 'string' ? version : null; showUpdateNotice(); });
+$('#btnUpdate').onclick = () => api.app.checkUpdate().catch(fail);
 
 // ---------- SolDeck 정보 ----------
 // 버전, 구성 요소, 함께 배포하는 오픈소스는 메인 프로세스가 설치된 것에서 읽어 준다.
@@ -1977,6 +2147,7 @@ function setLang(lang) {
   document.documentElement.lang = I18N.getLang();
   for (const [apply, text] of staticTexts) apply(tr(text));
   for (const apply of relabel) apply();
+  syncEnv();
   renderTree();
   renderSnippets();
   renderDeploys();

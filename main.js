@@ -151,7 +151,13 @@ function registerIpc() {
     return store.publicState();
   });
   handle('store:saveDeploy', (input) => { store.saveDeploy(input); return store.publicState(); });
-  handle('store:reorderDeploys', (ids) => { store.reorderDeploys(ids); return store.publicState(); });
+  handle('store:moveTask', (key, folder, beforeKey) => { store.moveTask(key, folder, beforeKey); return store.publicState(); });
+  handle('store:addTaskFolder', (name) => { store.addTaskFolder(name); return store.publicState(); });
+  handle('store:renameTaskFolder', (name, next) => ({ name: store.renameTaskFolder(name, next), state: store.publicState() }));
+  handle('store:deleteTaskFolder', async (name) => {
+    if (await confirm(tr`작업 폴더 "${String(name)}"을(를) 삭제할까요?`, tr`안에 있는 작업은 삭제되지 않고 폴더 밖으로 나옵니다.`, tr`삭제`, 'warning')) store.deleteTaskFolder(name);
+    return store.publicState();
+  });
   handle('store:duplicateDeploy', (id) => { store.duplicateDeploy(id); return store.publicState(); });
   handle('store:deleteDeploy', async (id) => {
     const dp = store.getDeploy(id);
@@ -438,6 +444,30 @@ async function startUpdate(dir) {
   app.quit();
 }
 
+// 업데이트 알림: 앱을 켤 때(그리고 켜 둔 동안 몇 시간마다) 최신 버전을 확인하되, GitHub 에 묻는 것은 하루에 한 번뿐이다.
+// 새 버전이 있으면 화면에 알리기만 한다. 받거나 설치하는 것은 사용자가 "업데이트 확인"에서 직접 누를 때만 한다.
+// 메뉴에서 끌 수 있고, 확인에 실패하면 조용히 넘어간다 (다음에 다시 시도한다).
+const UPDATE_EVERY = 24 * 60 * 60 * 1000;
+let autoChecking = false;
+function notifyUpdate() {
+  const info = store.getUpdateInfo();
+  send('ui:update', info.auto && info.version && update.isNewer(info.version, app.getVersion()) ? info.version : null);
+}
+async function autoCheckUpdate() {
+  const info = store.getUpdateInfo();
+  if (info.auto && !autoChecking && Date.now() - info.at >= UPDATE_EVERY) {
+    autoChecking = true;
+    try {
+      const res = await net.fetch(update.API, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) });
+      const release = res.ok ? update.parseRelease(await res.json()) : null;
+      if (release) store.setUpdateSeen(release.version);
+    } catch {} finally {
+      autoChecking = false;
+    }
+  }
+  notifyUpdate();
+}
+
 let checkingUpdate = false;
 async function checkUpdate() {
   if (checkingUpdate || !win) return;
@@ -450,6 +480,9 @@ async function checkUpdate() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       release = update.parseRelease(await res.json());
       if (!release) throw new Error(tr`릴리스 정보를 읽을 수 없습니다`);
+      // 직접 확인한 결과도 알림에 반영한다 (최신이면 표시가 사라진다).
+      store.setUpdateSeen(release.version);
+      notifyUpdate();
     } catch (e) {
       await dialog.showMessageBox(win, { type: 'warning', message: tr`업데이트를 확인하지 못했습니다`, detail: String(e.message || e), buttons: [tr`확인`] });
       return;
@@ -494,7 +527,11 @@ function buildMenu() {
     {
       label: app.name,
       submenu: [
-        { label: tr`SolDeck 정보`, click: () => send('menu:cmd', 'about') }, { label: tr`업데이트 확인...`, click: () => checkUpdate() }, sep,
+        { label: tr`SolDeck 정보`, click: () => send('menu:cmd', 'about') }, { label: tr`업데이트 확인...`, click: () => checkUpdate() },
+        {
+          label: tr`새 버전 자동 확인 (하루 한 번)`, type: 'checkbox', checked: store.getUpdateInfo().auto,
+          click: () => { store.setAutoUpdate(!store.getUpdateInfo().auto); buildMenu(); autoCheckUpdate(); },
+        }, sep,
         { role: 'services' }, sep, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, sep, { role: 'quit' },
       ],
     },
@@ -558,6 +595,7 @@ function createWindow() {
     },
   });
   win.loadFile(INDEX_HTML);
+  win.webContents.on('did-finish-load', () => { autoCheckUpdate(); });
   // 대화상자를 앱 밖으로 꺼내는 빈 창(about:blank, 이름 soldeck-dlg-*)만 연다. 내용은 앱 화면의 코드가 채우고,
   // 그 창은 다른 곳으로 이동하거나 창을 더 열 수 없다. preload 는 file: 문서에만 API 를 열어 주므로 이 창에는 API 가 없다.
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
@@ -652,3 +690,5 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => app.quit());
+// 앱을 며칠씩 켜 두는 경우에도 알림이 뜨도록 가끔 다시 본다 (실제로 묻는 것은 하루 한 번).
+setInterval(() => { if (win) autoCheckUpdate(); }, 6 * 60 * 60 * 1000);

@@ -780,6 +780,58 @@
     "Drag to reorder or move into another folder",
   "같은 이름의 폴더가 이미 있습니다":
     "A folder with that name already exists",
+  "새 버전 자동 확인 (하루 한 번)":
+    "Check for new versions automatically (once a day)",
+  "업데이트 {0}":
+    "Update {0}",
+  "새 버전이 나왔습니다. 누르면 업데이트 창을 엽니다.":
+    "A new version is available. Click to open the update dialog.",
+  "환경":
+    "Environment",
+  "지정 안 함":
+    "Not set",
+  "개발":
+    "Dev",
+  "운영":
+    "Prod",
+  "목록, 탭, 터미널 창에 색으로 표시합니다. 운영으로 정하면 작업 실행, 동시 입력, 여러 줄 붙여넣기 전에 한 번 더 확인받습니다.":
+    "Shown as a color in the list, tabs and terminal panes. For Prod, you are asked once more before running a task, turning on broadcast input, or pasting several lines.",
+  "운영 세션에 {0}줄을 붙여넣을까요?":
+    "Paste {0} line(s) into a Prod session?",
+  "동시 입력이 켜져 있습니다. 운영 세션 {0}개를 포함한 {1}개 창에 {2}줄을 붙여넣을까요?":
+    "Broadcast input is on. Paste {2} line(s) into {1} panes, including {0} Prod session(s)?",
+  "줄바꿈이 들어 있어, 셸 설정에 따라 붙여넣는 즉시 실행될 수 있습니다.":
+    "The text contains line breaks, so depending on the shell it may run as soon as it is pasted.",
+  "운영 세션이 있는 탭에서 동시 입력을 켤까요?":
+    "Turn on broadcast input in a tab that has a Prod session?",
+  "입력한 내용이 운영 세션 {0}개를 포함해 이 탭의 모든 창에 함께 들어갑니다.":
+    "What you type goes to every pane in this tab, including {0} Prod session(s).",
+  "동시 입력 켜기":
+    "Turn On Broadcast",
+  "운영 세션에서 작업 \"{0}\"을(를) 실행할까요?":
+    "Run task \"{0}\" in a Prod session?",
+  "세션 \"{0}\"은(는) 운영으로 표시돼 있습니다. 계속하면 입력할 내용을 한 번 더 보여 줍니다.":
+    "Session \"{0}\" is marked as Prod. If you continue, the commands to be typed are shown once more.",
+  "계속":
+    "Continue",
+  "새 폴더...":
+    "New Folder...",
+  "새 작업 폴더 이름":
+    "Name of the new task folder",
+  "여기에 새 작업":
+    "New Task Here",
+  "폴더 이름에 제어 문자가 들어 있습니다":
+    "The folder name contains control characters",
+  "작업 폴더는 {0}개까지 만들 수 있습니다":
+    "You can create up to {0} task folders",
+  "폴더 안에 폴더를 넣을 수 없습니다":
+    "A folder cannot be placed inside another folder",
+  "작업 폴더 \"{0}\"을(를) 삭제할까요?":
+    "Delete task folder \"{0}\"?",
+  "안에 있는 작업은 삭제되지 않고 폴더 밖으로 나옵니다.":
+    "The tasks inside are not deleted; they move out of the folder.",
+  "위아래로 끌어 작업 구역의 높이를 바꿉니다. 두 번 누르면 내용에 맞춥니다.":
+    "Drag up or down to resize the task area. Double-click to fit the content.",
   "SolDeck 정보":
     "About SolDeck",
   "버전 {0}":
