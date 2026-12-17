@@ -29,7 +29,8 @@ clipboard.writeText = (text) => { clips.push(text); };
 let latestRelease = { tag_name: 'v999.0.0', html_url: 'https://github.com/ChangSol/soldeck/releases/tag/v999.0.0' };
 const fetched = [];
 net.fetch = async (url) => { fetched.push(url); return { ok: true, status: 200, json: async () => latestRelease }; };
-shell.openExternal = async () => {};
+const externals = [];
+shell.openExternal = async (url) => { externals.push(url); };
 // "지금 업데이트"는 터미널을 띄우거나 앱을 끄지 않고, 무엇을 실행하려 했는지만 기록한다.
 const opened = [];
 let quitCalls = 0;
@@ -683,6 +684,22 @@ async function run(win) {
   })()`);
   if (R.folderDrag !== true) { console.log('    folderDrag', R.folderDrag); R.folderDrag = false; }
 
+  // SolDeck 정보 창: 버전, 구성 요소와 라이선스 표, 저작권이 보이고, GitHub 열기는 정해 둔 주소만 연다
+  await js(`runCommand('about'); true`);
+  const aboutOpen = await until(`$('#aboutDlg').open && $$('#aboutRows tr').length >= 6`, 3000);
+  const aboutText = await js(`JSON.stringify({ ver: $('#aboutVer').textContent, rows: $$('#aboutRows tr').map((r) => [...r.children].map((c) => c.textContent)), copy: $('#aboutCopy').textContent })`).then(JSON.parse);
+  const rowOf = (n) => aboutText.rows.find((r) => r[0] === n) || [];
+  const fetchedBefore = fetched.length;
+  await js(`$('#aboutHome').click(); true`);
+  await wait(300);
+  R.about = aboutOpen && aboutText.ver === `버전 ${app.getVersion()}` && rowOf('Electron')[1] === process.versions.electron && rowOf('Electron')[2] === 'MIT'
+    && rowOf('Chromium')[2] === 'Electron 에 포함' && rowOf('ssh2')[2] === 'MIT' && rowOf('@xterm/xterm')[1] === '6.0.0' && !aboutText.rows.some((r) => r[0] === 'electron')
+    && /^Copyright \(c\) \d{4} .+, MIT 라이선스$/.test(aboutText.copy) && externals.at(-1) === 'https://github.com/ChangSol/soldeck' && fetched.length === fetchedBefore
+    && Menu.getApplicationMenu().items[0].submenu.items[0].label === 'SolDeck 정보';
+  if (!R.about) console.log('    about', JSON.stringify({ aboutOpen, aboutText, externals: externals.slice(-1), fetched: fetched.length - fetchedBefore }));
+  await js(`$('#aboutClose').click(); true`);
+  await until(`!popouts.has('aboutDlg')`, 2000);
+
   // G. 저장된 비밀번호로 접속 / 틀린 비밀번호
   await js(`openTab([__sid('pw-saved')]); true`);
   R.pwSaved = await until(`__panes('pw-saved')[0]?.state === 'ready' && __screen(__panes('pw-saved')[0]).includes('PWSHELL alice')`);
@@ -771,6 +788,15 @@ async function run(win) {
   findMenu('업데이트 확인...').click();
   await wait(500);
   R.updateLatest = boxes.some((m) => m.includes('최신 버전입니다'));
+  // 정보 창의 "업데이트 확인" 버튼도 같은 확인을 한다 (지금은 최신이라는 답을 받는 상태)
+  const fetchedAbout = fetched.length;
+  await js(`runCommand('about'); true`);
+  await until(`$('#aboutDlg').open`, 3000);
+  await js(`$('#aboutUpdate').click(); true`);
+  await wait(500);
+  R.about = R.about && fetched.length === fetchedAbout + 1;
+  await js(`$('#aboutClose').click(); true`);
+  await until(`!popouts.has('aboutDlg')`, 2000);
 
   // L. 분할 창 닫기, 연결 중 창 닫기 확인
   const before = await js(`S.panes.size`);

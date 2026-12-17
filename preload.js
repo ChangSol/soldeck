@@ -44,6 +44,11 @@ if (location.protocol === 'file:') contextBridge.exposeInMainWorld('api', {
     upload: invoke('sftp:upload'),
     pickUpload: invoke('sftp:pickUpload'),
   },
+  app: {
+    about: invoke('app:about'),
+    openHome: invoke('app:openHome'),
+    checkUpdate: invoke('app:checkUpdate'),
+  },
   deploy: {
     run: invoke('deploy:run'),
     exportTasks: invoke('deploy:export'),

@@ -288,6 +288,18 @@ dialog .step.secret input.step-send { border-style: dashed; }
 .run-line { display: flex; gap: 10px; align-items: baseline; }
 .run-out-btn { flex: none; font: 11px -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; padding: 0 7px; }
 .run-out { margin: 4px 0 10px; padding: 6px 10px; border-left: 2px solid var(--accent); background: var(--panel); white-space: pre-wrap; word-break: break-all; }
+#aboutDlg { width: 460px; }
+.about-head { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.about-logo { flex: none; width: 52px; height: 52px; padding: 9px; background: #000; border-radius: 12px; stroke-width: 2.4; }
+.about-name { font-size: 18px; font-weight: 600; }
+.about-ver { color: var(--dim); font-size: 12px; margin-top: 2px; user-select: text; -webkit-user-select: text; }
+.about-desc { margin: 0 0 12px; line-height: 1.5; }
+.about-table { width: 100%; border-collapse: collapse; font-size: 12px; user-select: text; -webkit-user-select: text; }
+.about-table th { text-align: left; font-weight: 400; color: var(--dim); padding: 3px 8px 5px 0; border-bottom: 1px solid var(--line); }
+.about-table td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); }
+.about-table td:nth-child(2) { font-family: Menlo, Monaco, monospace; font-size: 11px; }
+.about-table td:nth-child(3) { color: var(--dim); }
+.about-copy { margin: 8px 0 4px; color: var(--dim); font-size: 12px; user-select: text; -webkit-user-select: text; }
 #btnTaskFile { padding: 3px 6px; }
 #btnTaskFile .ic { margin: 0; }
 dialog .step.expect input.step-send { border-style: dotted; opacity: .6; }

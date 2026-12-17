@@ -780,6 +780,28 @@
     "Drag to reorder or move into another folder",
   "같은 이름의 폴더가 이미 있습니다":
     "A folder with that name already exists",
+  "SolDeck 정보":
+    "About SolDeck",
+  "버전 {0}":
+    "Version {0}",
+  "macOS용 SSH 클라이언트입니다. 세션 트리, 탭과 분할 터미널, 동시 입력, SFTP, 작업 자동화를 제공합니다.":
+    "An SSH client for macOS, with a session tree, tabs and split terminals, broadcast input, SFTP and task automation.",
+  "구성 요소":
+    "Component",
+  "버전":
+    "Version",
+  "라이선스":
+    "License",
+  "Electron 에 포함":
+    "Part of Electron",
+  "{0} 라이선스":
+    "{0} License",
+  "이 앱은 위 오픈소스를 포함해 배포합니다. 각 라이선스 전문은 앱 안에 함께 들어 있습니다.":
+    "This app is distributed with the open-source software above. The full text of each license is included in the app.",
+  "GitHub 열기":
+    "Open GitHub",
+  "업데이트 확인":
+    "Check for Updates",
   "출력 보기":
     "Show output",
   "출력 접기":

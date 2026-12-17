@@ -103,6 +103,26 @@ try {
     JSON.stringify({ soldeck: 'soldeck-tasks', version: 1, tasks: [{ name: 'x', steps: Array(21).fill({ kind: 'cmd', send: 'ls', wait: '' }) }] })]) {
     assert.throws(() => transfer.unpack(bad, null), (e) => e.code === 'FORMAT', bad.slice(0, 60));
   }
+  // SolDeck 정보: 함께 배포하는 패키지를 설치된 것에서 읽는다 (개발용은 빼고, 라이선스 표기 방식이 달라도 읽는다)
+  const about = require('../src/about');
+  const appRoot = path.join(__dirname, '..');
+  const packs = about.bundled(appRoot);
+  const pack = (n) => packs.find((p) => p.name === n);
+  assert(pack('ssh2')?.license === 'MIT' && pack('@xterm/xterm')?.license === 'MIT' && pack('tweetnacl')?.license === 'Unlicense' && pack('bcrypt-pbkdf')?.license === 'BSD-3-Clause', JSON.stringify(packs));
+  assert(!pack('electron') && !pack('@electron/packager') && packs.every((p) => /^\d+\.\d+/.test(p.version)), JSON.stringify(packs));
+  assert.strictEqual(about.licenseOf({ license: { type: 'ISC' } }), 'ISC');
+  assert.strictEqual(about.licenseOf({}), '');
+  // 의존성 이름이 경로를 벗어나는 모양이면 읽지 않는다
+  const fakeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'soldeck-about-'));
+  fs.writeFileSync(path.join(fakeRoot, 'package.json'), JSON.stringify({ dependencies: { '../../etc': '1.0.0', 'ok-pkg': '1.0.0' } }));
+  fs.mkdirSync(path.join(fakeRoot, 'node_modules', 'ok-pkg'), { recursive: true });
+  fs.writeFileSync(path.join(fakeRoot, 'node_modules', 'ok-pkg', 'package.json'), JSON.stringify({ version: '1.0.0', license: 'MIT', dependencies: { '..': '1.0.0' } }));
+  assert.deepStrictEqual(about.bundled(fakeRoot), [{ name: 'ok-pkg', version: '1.0.0', license: 'MIT' }]);
+  fs.rmSync(fakeRoot, { recursive: true, force: true });
+  const aboutInfo = about.info(appRoot, '9.9.9', { electron: '1.2.3', chrome: '4.5.6', node: '7.8.9' }, 'https://example.test/home');
+  assert(aboutInfo.version === '9.9.9' && aboutInfo.license === 'MIT' && /^Copyright \(c\) \d{4} /.test(aboutInfo.copyright) && aboutInfo.home === 'https://example.test/home');
+  assert.deepStrictEqual(aboutInfo.runtime.map((r) => [r.name, r.version]), [['Electron', '1.2.3'], ['Chromium', '4.5.6'], ['Node.js', '7.8.9']]);
+
   // 실행 기록의 출력: 색과 커서 제어를 빼고, 덮어쓴 줄(진행률)은 마지막 모습만 남기고, 이번에 쓴 비밀값은 가린다
   const deployLib = require('../src/deploy');
   assert.strictEqual(deployLib.cleanOutput('\x1b[32mok\x1b[0m\r\napp.jar  40%\rapp.jar 100%\r\nabx\b\bc\r\n\x1b]0;title\x07$ '), 'ok\napp.jar 100%\nac\n$ ');

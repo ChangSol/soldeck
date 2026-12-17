@@ -3,7 +3,8 @@
 // 업데이트 확인: 사용자가 메뉴에서 눌렀을 때만 GitHub 의 최신 릴리스 번호를 물어본다. 내려받거나 설치하지는 않는다.
 const REPO = 'ChangSol/soldeck';
 const API = `https://api.github.com/repos/${REPO}/releases/latest`;
-const PAGE = `https://github.com/${REPO}/releases`;
+const HOME = `https://github.com/${REPO}`;
+const PAGE = `${HOME}/releases`;
 
 const parse = (v) => {
   const m = /^v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/.exec(String(v ?? '').trim());
@@ -26,4 +27,4 @@ function parseRelease(json) {
   return { version: v.join('.'), url };
 }
 
-module.exports = { API, PAGE, isNewer, parseRelease };
+module.exports = { API, HOME, PAGE, isNewer, parseRelease };

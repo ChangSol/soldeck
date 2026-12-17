@@ -1839,7 +1839,30 @@ $('#treeFilter').addEventListener('keydown', (e) => {
   else focusActive();
 });
 
+// ---------- SolDeck 정보 ----------
+// 버전, 구성 요소, 함께 배포하는 오픈소스는 메인 프로세스가 설치된 것에서 읽어 준다.
+async function showAbout() {
+  try {
+    const a = await api.app.about();
+    $('#aboutVer').textContent = tr`버전 ${a.version}`;
+    const row = (name, version, license) => h('tr', {}, h('td', {}, name), h('td', {}, version), h('td', {}, license));
+    $('#aboutRows').replaceChildren(
+      ...a.runtime.map((r) => row(r.name, r.version, r.license || tr`Electron 에 포함`)),
+      ...a.packages.map((p) => row(p.name, p.version, p.license || '-')),
+    );
+    $('#aboutCopy').textContent = [a.copyright, a.license && tr`${a.license} 라이선스`].filter(Boolean).join(', ');
+    openDlg($('#aboutDlg'));
+  } catch (e) {
+    fail(e);
+  }
+}
+$('#aboutHome').onclick = () => api.app.openHome().catch(fail);
+$('#aboutUpdate').onclick = () => api.app.checkUpdate().catch(fail);
+$('#aboutClose').onclick = () => $('#aboutDlg').close();
+$('#aboutDlg').addEventListener('close', () => focusActive());
+
 const COMMANDS = {
+  about: showAbout,
   newSession: () => editSession(null),
   findSession,
   splitRow: () => splitPane('row'),
@@ -1880,7 +1903,7 @@ $('#tree').addEventListener('contextmenu', (e) => {
 // 대화상자 안에서 입력 중이면 방해되지 않게 전체 선택만 받는다.
 function runCommand(name) {
   if (!Object.hasOwn(COMMANDS, name)) return;
-  if (name !== 'selectAll' && (inDialog() || promptOpen())) return;
+  if (name !== 'selectAll' && name !== 'about' && (inDialog() || promptOpen())) return;
   COMMANDS[name]();
 }
 // 메뉴에서 고른 명령. 단축키를 메뉴가 먼저 가로채는 경우에도 이 길로 들어온다.

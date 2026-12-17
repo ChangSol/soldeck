@@ -11,6 +11,7 @@ const sftp = require('./src/sftp');
 const sshconfig = require('./src/sshconfig');
 const deploy = require('./src/deploy');
 const transfer = require('./src/transfer');
+const about = require('./src/about');
 const i18n = require('./src/i18n');
 const update = require('./src/update');
 
@@ -303,6 +304,11 @@ function registerIpc() {
     return true;
   });
 
+  // "SolDeck 정보" 창: 버전, 구성 요소, 함께 배포하는 오픈소스를 알려 준다. 홈페이지는 정해 둔 주소만 연다 (화면이 주소를 정하지 못한다).
+  handle('app:about', () => about.info(__dirname, app.getVersion(), process.versions, update.HOME));
+  handle('app:openHome', () => shell.openExternal(update.HOME));
+  handle('app:checkUpdate', () => { checkUpdate(); });
+
   // 작업 내보내기: 작업 설정을 파일로 쓴다. 비밀값은 넣지 않는다. 내보낼 때마다 암호를 걸지 평문으로 둘지 고른다.
   handle('deploy:export', async (ids) => {
     const tasks = store.exportDeploys(Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : null);
@@ -488,7 +494,7 @@ function buildMenu() {
     {
       label: app.name,
       submenu: [
-        { role: 'about' }, { label: tr`업데이트 확인...`, click: () => checkUpdate() }, sep,
+        { label: tr`SolDeck 정보`, click: () => send('menu:cmd', 'about') }, { label: tr`업데이트 확인...`, click: () => checkUpdate() }, sep,
         { role: 'services' }, sep, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, sep, { role: 'quit' },
       ],
     },

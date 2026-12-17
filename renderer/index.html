@@ -198,6 +198,29 @@
   </div>
 </dialog>
 
+<dialog id="aboutDlg">
+  <h3>SolDeck 정보</h3>
+  <div class="about-head">
+    <svg class="brand-logo about-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 5.5 L8 9.5 L16.5 13.5"/><path class="m" d="M8 11 L16.5 15 L8 19"/></svg>
+    <div>
+      <div class="about-name">SolDeck</div>
+      <div class="about-ver" id="aboutVer"></div>
+    </div>
+  </div>
+  <p class="about-desc">macOS용 SSH 클라이언트입니다. 세션 트리, 탭과 분할 터미널, 동시 입력, SFTP, 작업 자동화를 제공합니다.</p>
+  <table class="about-table">
+    <thead><tr><th>구성 요소</th><th>버전</th><th>라이선스</th></tr></thead>
+    <tbody id="aboutRows"></tbody>
+  </table>
+  <p class="note">이 앱은 위 오픈소스를 포함해 배포합니다. 각 라이선스 전문은 앱 안에 함께 들어 있습니다.</p>
+  <p class="about-copy" id="aboutCopy"></p>
+  <div class="actions">
+    <button type="button" id="aboutHome">GitHub 열기</button>
+    <button type="button" id="aboutUpdate">업데이트 확인</button>
+    <button type="button" id="aboutClose" class="primary">닫기</button>
+  </div>
+</dialog>
+
 <dialog id="promptDlg">
   <form id="promptForm" autocomplete="off">
     <h3 id="promptTitle"></h3>
