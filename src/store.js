@@ -32,6 +32,23 @@ function normalize(d) {
   if (!Array.isArray(d.deploys)) d.deploys = [];
   d.settings ||= {};
   if (!Array.isArray(d.runs)) d.runs = [];
+  if (!d.order || typeof d.order !== 'object' || Array.isArray(d.order)) d.order = {};
+  // 세션 순서는 사용자가 끌어서 정한다 (저장된 순서 그대로 보인다). 예전에는 화면에서 이름순으로 보였으므로,
+  // 처음 한 번만 이름순으로 맞춰 두어 보이던 순서가 바뀌지 않게 한다.
+  if (!d.settings.manualOrder) {
+    d.sessions.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    d.settings.manualOrder = true;
+  }
+  // 폴더 순서도 사용자가 정한다 (folders 배열의 순서). 예전에는 이름순으로 보였으므로 처음 한 번만 이름순으로 적어 둔다.
+  if (!d.settings.folderOrder) {
+    const all = new Set();
+    for (const f of [...d.folders, ...d.sessions.map((s) => s.folder)]) {
+      const parts = String(f ?? '').split('/').map((x) => x.trim()).filter(Boolean);
+      for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join('/'));
+    }
+    d.folders = [...all].sort((a, b) => a.localeCompare(b));
+    d.settings.folderOrder = true;
+  }
   return d;
 }
 
@@ -146,14 +163,21 @@ const getDeploySteps = (dp) => plainSteps(dp?.steps);
 // 화면으로 보낼 때는 암호화된 값도 빼고, 값이 있는지만 알린다.
 const publicSteps = (steps) => (steps || []).map(({ enc: saved, ...st }) => ({ ...st, hasValue: !!saved }));
 
+// 폴더 목록. 순서는 folders 배열에 적힌 대로이고(사용자가 끌어서 정한다), 거기 없는 폴더(세션에만 적힌 것, 상위 폴더)는 뒤에 붙는다.
+// 같은 단계의 폴더끼리는 이 목록에 먼저 나오는 것이 위에 보인다.
 function allFolders() {
   const d = load();
-  const set = new Set();
-  for (const f of [...d.folders, ...d.sessions.map((s) => s.folder)]) {
+  const out = [];
+  const expand = (f) => {
     const parts = normFolder(f).split('/').filter(Boolean);
-    for (let i = 1; i <= parts.length; i++) set.add(parts.slice(0, i).join('/'));
-  }
-  return [...set].sort((a, b) => a.localeCompare(b));
+    for (let i = 1; i <= parts.length; i++) {
+      const p = parts.slice(0, i).join('/');
+      if (!out.includes(p)) out.push(p);
+    }
+  };
+  for (const f of d.folders) expand(f);
+  for (const f of [...new Set(d.sessions.map((s) => normFolder(s.folder)))].sort((a, b) => a.localeCompare(b))) expand(f);
+  return out;
 }
 
 function publicState() {
@@ -166,6 +190,7 @@ function publicState() {
       steps: publicSteps(steps),
     })),
     folders: allFolders(),
+    order: allOrders(),
     snippets: d.snippets,
     lang: getLang(),
     deploys: d.deploys.map(({ steps, lastFile, ...dp }) => ({ ...dp, steps: publicSteps(steps) })),
@@ -221,7 +246,7 @@ function duplicateSession(id) {
   const d = load();
   const src = getSession(id);
   if (!src) throw new Error(tr`세션을 찾을 수 없습니다`);
-  d.sessions.push({ ...src, secret: { ...src.secret }, steps: (src.steps || []).map((st) => ({ ...st })), id: crypto.randomUUID(), name: tr`${src.name} (복사)` });
+  d.sessions.splice(d.sessions.indexOf(src) + 1, 0, { ...src, secret: { ...src.secret }, steps: (src.steps || []).map((st) => ({ ...st })), id: crypto.randomUUID(), name: tr`${src.name} (복사)` });
   save();
 }
 
@@ -233,12 +258,98 @@ function deleteSession(id) {
   save();
 }
 
+// ---- 목록의 순서 ----
+// 한 폴더 바로 아래에는 폴더와 세션이 섞여 놓인다. 순서는 d.order[폴더 경로] 에 열쇠('s:<세션 id>', 'f:<폴더 경로>')로 적는다.
+// 거기 적히지 않은 줄(새로 만든 것 등)은 뒤에 붙는다: 폴더 먼저, 그다음 세션.
+const parentOf = (f) => (f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '');
+// 폴더 이름이 곧 열쇠라서 __proto__, constructor 같은 이름도 올 수 있다. 자기 것으로 적힌 값만 읽고, 쓸 때도 자기 것으로만 적는다.
+const getOrder = (d, parent) => (Object.hasOwn(d.order, parent) && Array.isArray(d.order[parent]) ? d.order[parent] : []);
+const setOrder = (d, parent, keys) => Object.defineProperty(d.order, parent, { value: keys, enumerable: true, writable: true, configurable: true });
+function childrenOf(parent) {
+  const d = load();
+  const natural = [
+    ...allFolders().filter((f) => parentOf(f) === parent).map((f) => `f:${f}`),
+    ...d.sessions.filter((s) => normFolder(s.folder) === parent).map((s) => `s:${s.id}`),
+  ];
+  const listed = getOrder(d, parent).filter((k) => natural.includes(k));
+  return [...new Set([...listed, ...natural])];
+}
+const allOrders = () => Object.fromEntries(['', ...allFolders()].map((p) => [p, childrenOf(p)]));
+
+// 폴더의 경로를 바꾼다 (이름 바꾸기, 다른 폴더 안으로 옮기기). 하위 폴더, 그 안의 세션, 적어 둔 순서가 함께 따라간다.
+function relocateFolder(f, next) {
+  const d = load();
+  const swap = (x) => (x === f ? next : x.startsWith(`${f}/`) ? next + x.slice(f.length) : x);
+  d.folders = [...new Set(d.folders.map((x) => swap(normFolder(x))))];
+  if (!d.folders.includes(next)) d.folders.push(next);
+  for (const s of d.sessions) s.folder = swap(normFolder(s.folder));
+  d.order = Object.fromEntries(Object.entries(d.order).map(([parent, keys]) => [swap(parent), (Array.isArray(keys) ? keys : []).map((k) => (k.startsWith('f:') ? `f:${swap(k.slice(2))}` : k))]));
+}
+
+// 줄(key: 's:<id>' 또는 'f:<경로>')을 parent 폴더(맨 위는 '') 안의 beforeKey 줄 앞으로 옮긴다. beforeKey 가 없으면 맨 끝에 둔다.
+// 폴더가 다른 폴더 안으로 들어가면 경로가 바뀌므로 { from, to } 를 돌려준다 (아니면 null).
+function moveItem(key, parent, beforeKey) {
+  const d = load();
+  const p = normFolder(parent);
+  if (p && !allFolders().includes(p)) throw new Error(tr`폴더를 찾을 수 없습니다`);
+  let k = String(key);
+  let moved = null;
+  if (k.startsWith('s:')) {
+    const s = getSession(k.slice(2));
+    if (!s) throw new Error(tr`세션을 찾을 수 없습니다`);
+    const from = normFolder(s.folder);
+    if (from !== p) {
+      setOrder(d, from, childrenOf(from).filter((x) => x !== k));
+      s.folder = p;
+    }
+  } else if (k.startsWith('f:')) {
+    const f = normFolder(k.slice(2));
+    if (!f || !allFolders().includes(f)) throw new Error(tr`폴더를 찾을 수 없습니다`);
+    if (p === f || p.startsWith(`${f}/`)) throw new Error(tr`폴더를 자기 자신이나 하위 폴더 안으로 옮길 수 없습니다`);
+    const from = parentOf(f);
+    if (from !== p) {
+      const leaf = f.slice(f.lastIndexOf('/') + 1);
+      const next = p ? `${p}/${leaf}` : leaf;
+      if (allFolders().includes(next)) throw new Error(tr`같은 이름의 폴더가 이미 있습니다`);
+      setOrder(d, from, childrenOf(from).filter((x) => x !== k));
+      relocateFolder(f, next);
+      moved = { from: f, to: next };
+      k = `f:${next}`;
+    }
+  } else {
+    throw new Error(tr`옮길 수 없는 항목입니다`);
+  }
+  const list = childrenOf(p).filter((x) => x !== k);
+  const at = typeof beforeKey === 'string' ? list.indexOf(beforeKey) : -1;
+  if (at >= 0) list.splice(at, 0, k);
+  else list.push(k);
+  setOrder(d, p, list);
+  save();
+  return moved;
+}
+
 function addFolder(p) {
   const d = load();
   const f = normFolder(p);
   if (!f) throw new Error(tr`폴더 이름을 입력하세요`);
   if (!d.folders.includes(f)) d.folders.push(f);
   save();
+}
+
+// 폴더 이름을 바꾼다. 하위 폴더와 그 안의 세션도 새 경로로 따라간다. 바뀐 경로를 돌려준다.
+function renameFolder(p, name) {
+  const f = normFolder(p);
+  if (!f || !allFolders().includes(f)) throw new Error(tr`폴더를 찾을 수 없습니다`);
+  const leaf = str(name, 60);
+  if (!leaf) throw new Error(tr`폴더 이름을 입력하세요`);
+  if (leaf.includes('/')) throw new Error(tr`폴더 이름에 / 는 쓸 수 없습니다`);
+  const parent = parentOf(f);
+  const next = parent ? `${parent}/${leaf}` : leaf;
+  if (next === f) return f;
+  if (allFolders().includes(next)) throw new Error(tr`같은 이름의 폴더가 이미 있습니다`);
+  relocateFolder(f, next);
+  save();
+  return next;
 }
 
 // 폴더와 하위 폴더를 지우고, 안에 있던 세션은 상위 폴더로 옮긴다.
@@ -312,23 +423,68 @@ function saveDeploy(input) {
 }
 
 // ---- 작업 실행 기록 ----
-// 언제 어떤 작업을 돌렸고 어떻게 끝났는지를 남긴다 (다른 데이터와 같이 암호화해 저장). 명령의 출력이나 비밀값은 남기지 않는다.
+// 언제 어떤 작업을 돌렸고 어떻게 끝났는지를 남긴다 (다른 데이터와 같이 암호화해 저장). 비밀값은 남기지 않는다.
 const MAX_RUNS = 300;
+// 실행하는 동안 터미널에 나온 출력은 실행마다 따로 암호화한 파일(runs/<실행 id>.enc)로 둔다.
+// 설정 파일에 같이 넣으면 무엇을 저장할 때마다 큰 파일을 통째로 다시 쓰게 된다. 최근 것만 남긴다.
+const MAX_OUTPUTS = 50;
+const MAX_OUTPUT_CHARS = 1100 * 1024;
+const RID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const outputFile = (rid) => path.join(app.getPath('userData'), 'runs', `${rid}.enc`);
+function dropOutputs(runs) {
+  for (const r of runs) {
+    if (!r.out || !RID.test(String(r.rid))) continue;
+    try {
+      fs.unlinkSync(outputFile(r.rid));
+    } catch {}
+    delete r.out;
+  }
+}
 const RESULTS = ['done', 'stopped', 'rejected', 'timeout', 'nomatch', 'error', 'upload'];
 function addDeployRun(run) {
   const d = load();
+  const rid = crypto.randomUUID();
   d.runs.push({
-    id: String(run.id), name: str(run.name, 60), at: Number(run.at) || Date.now(), ms: Math.max(0, Number(run.ms) || 0),
+    rid, id: String(run.id), name: str(run.name, 60), at: Number(run.at) || Date.now(), ms: Math.max(0, Number(run.ms) || 0),
     file: str(run.file, 255), hosts: (run.hosts || []).map((x) => str(x, 255)).slice(0, MAX_HOSTS),
     result: RESULTS.includes(run.result) ? run.result : 'error', step: Number(run.step) || 0, total: Number(run.total) || 0,
     error: str(run.error, 300),
   });
-  if (d.runs.length > MAX_RUNS) d.runs.splice(0, d.runs.length - MAX_RUNS);
+  if (d.runs.length > MAX_RUNS) dropOutputs(d.runs.splice(0, d.runs.length - MAX_RUNS));
   save();
+  return rid;
+}
+
+// 실행의 터미널 출력을 암호화해 저장한다. 비밀값은 부르는 쪽에서 가린 뒤에 넘긴다.
+function saveRunOutput(rid, text) {
+  const d = load();
+  const run = RID.test(String(rid)) ? d.runs.find((r) => r.rid === rid) : null;
+  if (!run) return false;
+  requireEncryption();
+  const f = outputFile(rid);
+  fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+  const body = String(text).slice(-MAX_OUTPUT_CHARS);
+  fs.writeFileSync(`${f}.tmp`, safeStorage.encryptString(body), { mode: 0o600 });
+  fs.renameSync(`${f}.tmp`, f);
+  run.out = body.length;
+  dropOutputs(d.runs.filter((r) => r.out).sort((a, b) => b.at - a.at).slice(MAX_OUTPUTS));
+  save();
+  return true;
+}
+
+function getRunOutput(rid) {
+  const run = RID.test(String(rid)) ? load().runs.find((r) => r.rid === rid) : null;
+  if (!run?.out) throw new Error(tr`이 실행의 출력은 남아 있지 않습니다`);
+  try {
+    return safeStorage.decryptString(fs.readFileSync(outputFile(rid)));
+  } catch {
+    throw new Error(tr`저장된 출력을 읽을 수 없습니다`);
+  }
 }
 const getDeployRuns = (id) => load().runs.filter((r) => r.id === id);
 function clearDeployRuns(id) {
   const d = load();
+  dropOutputs(d.runs.filter((r) => r.id === id));
   d.runs = d.runs.filter((r) => r.id !== id);
   save();
 }
@@ -343,6 +499,16 @@ function duplicateDeploy(id) {
   d.deploys.splice(d.deploys.indexOf(src) + 1, 0, copy);
   save();
   return copy;
+}
+
+// 작업 목록의 순서를 바꾼다. ids 에 없는 작업은 원래 순서대로 뒤에 둔다 (모르는 id 는 무시한다).
+function reorderDeploys(ids) {
+  const d = load();
+  const want = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : [];
+  const byId = new Map(d.deploys.map((dp) => [dp.id, dp]));
+  const front = [...new Set(want)].map((id) => byId.get(id)).filter(Boolean);
+  d.deploys = [...front, ...d.deploys.filter((dp) => !front.includes(dp))];
+  save();
 }
 
 // 내보내기용: 작업 설정만 뽑는다. 비밀값은 암호문도 넣지 않고, 실행할 세션은 이름만 넣는다 (가져올 때 같은 이름의 세션에 잇는다).
@@ -365,6 +531,7 @@ function exportDeploys(ids) {
 function deleteDeploy(id) {
   const d = load();
   d.deploys = d.deploys.filter((x) => x.id !== id);
+  dropOutputs(d.runs.filter((r) => r.id === id));
   d.runs = d.runs.filter((r) => r.id !== id);
   save();
 }
@@ -393,7 +560,7 @@ function setKnownHost(id, fp) {
 }
 
 module.exports = {
-  load, resetWithBackup, publicState, getSession, getSecret, getLoginSteps, saveSession, duplicateSession, deleteSession,
-  addFolder, deleteFolder, saveSnippet, deleteSnippet, getSnippet, getKnownHost, setKnownHost,
-  saveDeploy, duplicateDeploy, exportDeploys, deleteDeploy, getDeploy, getDeploySteps, setDeployFile, getLang, setLang, addDeployRun, getDeployRuns, clearDeployRuns,
+  load, resetWithBackup, publicState, getSession, getSecret, getLoginSteps, saveSession, duplicateSession, moveItem, deleteSession,
+  addFolder, renameFolder, deleteFolder, saveSnippet, deleteSnippet, getSnippet, getKnownHost, setKnownHost,
+  saveDeploy, duplicateDeploy, reorderDeploys, exportDeploys, deleteDeploy, getDeploy, getDeploySteps, setDeployFile, getLang, setLang, addDeployRun, getDeployRuns, clearDeployRuns, saveRunOutput, getRunOutput,
 };

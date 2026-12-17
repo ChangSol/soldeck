@@ -137,6 +137,8 @@ function registerIpc() {
     return store.publicState();
   });
   handle('store:addFolder', (p) => { store.addFolder(p); return store.publicState(); });
+  handle('store:renameFolder', (p, name) => ({ path: store.renameFolder(p, name), state: store.publicState() }));
+  handle('store:moveItem', (key, parent, beforeKey) => ({ moved: store.moveItem(key, parent, beforeKey), state: store.publicState() }));
   handle('store:deleteFolder', async (p) => {
     if (await confirm(tr`폴더 "${p}"을(를) 삭제할까요?`, tr`안에 있는 세션은 삭제되지 않고 상위 폴더로 옮겨집니다.`, tr`삭제`, 'warning')) store.deleteFolder(p);
     return store.publicState();
@@ -148,6 +150,7 @@ function registerIpc() {
     return store.publicState();
   });
   handle('store:saveDeploy', (input) => { store.saveDeploy(input); return store.publicState(); });
+  handle('store:reorderDeploys', (ids) => { store.reorderDeploys(ids); return store.publicState(); });
   handle('store:duplicateDeploy', (id) => { store.duplicateDeploy(id); return store.publicState(); });
   handle('store:deleteDeploy', async (id) => {
     const dp = store.getDeploy(id);
@@ -155,6 +158,7 @@ function registerIpc() {
     return store.publicState();
   });
   handle('store:deployRuns', (id) => store.getDeployRuns(id));
+  handle('store:deployRunOutput', (rid) => store.getRunOutput(rid));
   handle('store:clearDeployRuns', async (id) => {
     const dp = store.getDeploy(id);
     if (dp && await confirm(tr`작업 "${dp.name}"의 실행 기록을 지울까요?`, '', tr`지우기`, 'warning')) store.clearDeployRuns(id);
@@ -240,9 +244,10 @@ function registerIpc() {
     let total = 0;
     const record = (result, error) => {
       try {
-        store.addDeployRun({ id, name: dp.name, at: started, ms: Date.now() - started, file: fileName, hosts: dp.hosts, result, step: last ? last.step : 0, total, error });
+        return store.addDeployRun({ id, name: dp.name, at: started, ms: Date.now() - started, file: fileName, hosts: dp.hosts, result, step: last ? last.step : 0, total, error });
       } catch (e) {
         console.error('[run-log]', e.message);
+        return null;
       }
     };
     if (dp.upload !== false) {
@@ -276,10 +281,25 @@ function registerIpc() {
     };
     const planned = deploy.plan(steps, dp.hosts, remote);
     total = planned.length;
+    // 실행 기록에 그동안 터미널에 나온 출력도 남긴다. 결과는 바로 적고, 출력은 마지막 명령이 끝날 때까지 받아서 뒤따라 붙인다.
+    // 이번 실행에 쓴 비밀값이 출력에 섞여 있으면 가린 뒤에 저장한다.
+    const capture = ssh.startCapture(paneId);
+    const keepOutput = async (rid, wait) => {
+      if (!capture) return;
+      try {
+        const raw = await capture.finish(wait);
+        const secrets = [...planned.filter((st) => st.masked && typeof st.send === 'string').map((st) => st.send), ...answers.values()];
+        const text = deploy.scrub(deploy.cleanOutput(raw), secrets).trim();
+        if (rid && text && store.saveRunOutput(rid, text)) send('run:output', id);
+      } catch (e) {
+        console.error('[run-output]', e.message);
+      }
+    };
     ssh.runAuto(paneId, planned, {
       tag: tr`작업`, name: dp.name, timeout: deploy.TIMEOUT, doneText: tr`모든 단계를 입력했습니다`, ask,
       onProgress: (p) => { if (p) last = p; send('auto:progress', paneId, p && { ...p, name: dp.name }); },
-    }).then((result) => record(result), (e) => { record('error', e.message); send('ui:error', tr`작업: ${e.message}`); });
+    }).then((result) => keepOutput(record(result), result === 'done' ? deploy.OUTPUT_WAIT : 2000),
+      (e) => { capture?.cancel(); record('error', e.message); send('ui:error', tr`작업: ${e.message}`); });
     return true;
   });
 

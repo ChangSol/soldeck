@@ -87,9 +87,17 @@ input:focus, select:focus { border-color: var(--accent); }
 .node .label { overflow: hidden; text-overflow: ellipsis; }
 .node .sub { margin-left: auto; color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; padding-left: 8px; }
 .node.folder { font-weight: 600; color: #c3c6cd; }
-.node .caret { width: 12px; color: var(--dim); font-size: 10px; text-align: center; }
+.node .caret { flex: none; display: flex; align-items: center; color: var(--text); }
+.node .caret .ic { width: 14px; height: 14px; margin: 0; stroke-width: 1.8; }
 .node .dot { width: 7px; height: 7px; border-radius: 50%; background: #555962; flex: none; margin: 0 2px 0 3px; }
 .node.live .dot { background: var(--ok); }
+.tree-grip { flex: none; display: flex; align-items: center; color: var(--dim); cursor: grab; opacity: .7; }
+.tree-grip .ic { width: 13px; height: 13px; margin: 0; }
+.node:hover .tree-grip { opacity: 1; color: var(--text); }
+.node.dragging { opacity: .45; }
+.node.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.node.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.node.folder.drop-into { background: var(--panel2); box-shadow: inset 0 0 0 1px var(--accent); }
 .tree-empty { color: var(--dim); padding: 14px 12px; line-height: 1.6; white-space: normal; }
 
 .resizer { width: 4px; flex: none; cursor: col-resize; background: var(--line); }
@@ -277,6 +285,9 @@ dialog .step input.step-send { flex: 1.6; }
 dialog .step select.step-kind { flex: none; width: 158px; padding: 5px 6px; }
 dialog #stepList .step select.step-kind { width: 92px; }
 dialog .step.secret input.step-send { border-style: dashed; }
+.run-line { display: flex; gap: 10px; align-items: baseline; }
+.run-out-btn { flex: none; font: 11px -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; padding: 0 7px; }
+.run-out { margin: 4px 0 10px; padding: 6px 10px; border-left: 2px solid var(--accent); background: var(--panel); white-space: pre-wrap; word-break: break-all; }
 #btnTaskFile { padding: 3px 6px; }
 #btnTaskFile .ic { margin: 0; }
 dialog .step.expect input.step-send { border-style: dotted; opacity: .6; }
@@ -314,10 +325,13 @@ dialog .step.dragging { opacity: .45; }
 .snip-row .x { flex: none; padding: 3px 7px; }
 .snip-row .x .ic { margin: 0; width: 12px; height: 12px; }
 #deploys { max-height: 45%; overflow-y: auto; padding-bottom: 6px; flex: none; }
-.node.task { height: auto; padding: 5px 8px 5px 12px; gap: 8px; }
+.node.task { height: auto; padding: 5px 8px 5px 10px; gap: 8px; }
+.task-grip { flex: none; display: flex; align-items: center; color: var(--dim); cursor: grab; opacity: .7; }
+.task-grip .ic { width: 14px; height: 14px; margin: 0; }
+.node.task:hover .task-grip { opacity: 1; color: var(--text); }
+.node.task.dragging { opacity: .45; }
 .task-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.task-text .label, .task-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-sub { font-size: 11px; color: var(--dim); }
+.task-text .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-run { flex: none; padding: 3px 7px; color: var(--ok); }
 .task-run .ic { margin: 0; fill: currentColor; stroke: none; width: 11px; height: 11px; }
 .task-run:hover:not(:disabled) { border-color: var(--ok); }

@@ -31,6 +31,9 @@ function h(tag, props = {}, ...kids) {
 // 작은 선 아이콘 (16x16, 직접 그린 경로). 외부 아이콘 묶음은 쓰지 않는다.
 const ICONS = {
   plus: 'M8 3v10M3 8h10',
+  grip: 'M3.5 5h9M3.5 8h9M3.5 11h9',
+  chevDown: 'M4 6l4 4 4-4',
+  chevRight: 'M6 4l4 4-4 4',
   folder: 'M2 4.5h4l1.5 1.5H14v6.5H2z',
   newFolder: 'M2 4.5h4l1.5 1.5H14v6.5H2zM8 8v3M6.5 9.5h3',
   terminal: 'M2 3h12v10H2zM4.5 6l2 2-2 2M8 10.5h3',
@@ -152,7 +155,7 @@ const setPref = (key, value) => {
 // ---------- state ----------
 const S = {
   sessions: [], folders: [], snippets: [], deploys: [], tabs: [], activeTab: null, panes: new Map(),
-  collapsed: new Set(), filter: '', sftpOpen: false, sideOpen: true, follow: pref('follow', true) !== false,
+  collapsed: new Set(), order: {}, filter: '', sftpOpen: false, sideOpen: true, follow: pref('follow', true) !== false,
   fontSize: 13,
 };
 const FONT_SIZE = { min: 9, max: 24, base: 13 };
@@ -174,6 +177,7 @@ const tabPanes = (tab) => paneIds(tab?.root).map((id) => S.panes.get(id)).filter
 function applyState(state) {
   S.sessions = state.sessions;
   S.folders = state.folders;
+  S.order = state.order || {};
   S.snippets = state.snippets || [];
   S.deploys = state.deploys || [];
   if (state.lang && state.lang !== I18N.getLang()) return setLang(state.lang);
@@ -420,33 +424,133 @@ api.on('ui:prompt', async ({ id, text, secret }) => {
 const parentOf = (f) => (f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '');
 const sessionsIn = (folder) => S.sessions.filter((s) => (s.folder || '') === folder || (s.folder || '').startsWith(`${folder}/`));
 
+// 세션과 폴더 줄을 끌어 자리를 바꾼다. 폴더와 세션은 한 단계 안에서 자유롭게 섞어 놓을 수 있다.
+// - 줄의 위쪽이나 아래쪽에 놓으면 그 줄의 앞이나 뒤로 간다 (다른 폴더의 줄이면 그 폴더로 옮겨진다).
+// - 폴더 줄의 가운데에 놓으면 그 폴더 안으로 들어간다. 목록의 빈 곳에 놓으면 맨 위 단계의 끝으로 간다.
+// 놓을 자리는 선(앞, 뒤)이나 테두리(안으로)로 보여 준다. 검색 중에는 끌 수 없다 (보이는 순서가 전체 순서가 아니므로).
+// 줄의 열쇠: 세션은 's:<id>', 폴더는 'f:<경로>'. S.order[폴더 경로] 가 그 폴더 바로 아래 줄들의 순서다.
+let dragKey = null;
+let dropAt = null; // { parent, beforeKey }
+// 폴더 이름이 곧 열쇠라서 __proto__ 같은 이름도 올 수 있다. 자기 것으로 적힌 값만 읽는다.
+const orderOf = (folder) => (Object.hasOwn(S.order, folder) && Array.isArray(S.order[folder]) ? S.order[folder] : []);
+function markDrop(el, cls) {
+  for (const n of $$('#tree .drop-before, #tree .drop-after, #tree .drop-into')) n.classList.remove('drop-before', 'drop-after', 'drop-into');
+  if (el) el.classList.add(cls);
+}
+// 끄는 것이 폴더일 때, 자기 자신이나 자기 하위로는 옮길 수 없다.
+const canDropIn = (parent) => {
+  if (!dragKey?.startsWith('f:')) return true;
+  const f = dragKey.slice(2);
+  return parent !== f && !parent.startsWith(`${f}/`);
+};
+function dragOverRow(e, key, parent, intoFolder) {
+  if (!dragKey || key === dragKey) return;
+  const el = e.currentTarget;
+  const r = el.getBoundingClientRect();
+  const y = (e.clientY - r.top) / r.height;
+  // 폴더 줄은 가운데(안으로)와 위아래 가장자리(앞, 뒤)로 나눈다. 세션 줄은 위아래 반씩이다.
+  const zone = intoFolder != null && y > 0.3 && y < 0.7 ? 'into' : y < 0.5 ? 'before' : 'after';
+  let at;
+  if (zone === 'into') {
+    at = { parent: intoFolder, beforeKey: null };
+  } else {
+    const keys = orderOf(parent).filter((k) => k !== dragKey);
+    const next = keys[keys.indexOf(key) + 1] || null;
+    at = { parent, beforeKey: zone === 'before' ? key : next };
+  }
+  if (!canDropIn(at.parent)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.dataTransfer.dropEffect = 'move';
+  dropAt = at;
+  markDrop(el, `drop-${zone}`);
+}
+const rowDrag = (key) => ({
+  draggable: 'true',
+  ondragstart: (e) => {
+    dragKey = key;
+    dropAt = null;
+    e.currentTarget.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', '');
+  },
+  ondragend: (e) => {
+    e.currentTarget.classList.remove('dragging');
+    dragKey = null;
+    dropAt = null;
+    markDrop(null);
+  },
+});
+// 줄마다의 처리보다 먼저 놓을 자리를 비운다. 놓을 수 없는 줄 위로 옮겨 가면 앞서 표시한 자리가 남지 않아야 한다
+// (남아 있으면 거기서 손을 뗐을 때 엉뚱한 자리로 옮겨진다).
+$('#tree').addEventListener('dragover', () => {
+  if (!dragKey) return;
+  dropAt = null;
+  markDrop(null);
+}, true);
+$('#tree').addEventListener('dragover', (e) => {
+  if (!dragKey || e.target !== e.currentTarget) return;
+  e.preventDefault();
+  e.stopPropagation();
+  dropAt = { parent: '', beforeKey: null };
+});
+$('#tree').addEventListener('drop', (e) => {
+  if (!dragKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const key = dragKey;
+  const at = dropAt;
+  dragKey = null;
+  dropAt = null;
+  markDrop(null);
+  if (!at) return;
+  api.store.moveItem(key, at.parent, at.beforeKey).then((r) => {
+    // 폴더가 다른 폴더 안으로 들어가면 경로가 바뀐다. 접어 둔 상태도 새 경로로 옮긴다.
+    if (r.moved) S.collapsed = new Set([...S.collapsed].map((x) => (x === r.moved.from ? r.moved.to : x.startsWith(`${r.moved.from}/`) ? r.moved.to + x.slice(r.moved.from.length) : x)));
+    applyState(r.state);
+  }, fail);
+});
+
 function renderTree() {
   const q = S.filter.trim().toLowerCase();
   const match = (s) => !q || s.name.toLowerCase().includes(q) || s.host.toLowerCase().includes(q);
   const live = new Set([...S.panes.values()].filter((p) => p.state === 'ready').map((p) => p.sessionId));
   const pad = (depth) => `padding-left:${8 + depth * 14}px`;
+  const grip = (title) => !q && h('span', { class: 'tree-grip', title }, icon('grip'));
 
+  const folderRow = (f, depth, open) => h('div', {
+    class: 'node folder', style: pad(depth), 'data-path': f,
+    onclick: () => { if (S.collapsed.has(f)) S.collapsed.delete(f); else S.collapsed.add(f); renderTree(); },
+    oncontextmenu: (e) => folderMenu(e, f),
+    ...(q ? {} : rowDrag(`f:${f}`)),
+    ondragover: (e) => dragOverRow(e, `f:${f}`, parentOf(f), f),
+  }, grip(tr`끌어서 순서를 바꾸거나 다른 폴더로 옮기기`), h('span', { class: 'caret' }, icon(open ? 'chevDown' : 'chevRight')), h('span', { class: 'label' }, f.split('/').pop()));
+
+  const sessionRow = (s, depth) => h('div', {
+    class: `node session${live.has(s.id) ? ' live' : ''}`, style: pad(depth), 'data-id': s.id,
+    title: `${s.user}@${s.host}:${s.port}${s.jumpId ? tr`  (점프: ${sessionById(s.jumpId)?.name || '?'})` : ''}${s.steps?.length ? tr`  (자동 입력 ${s.steps.length}단계)` : ''}`,
+    ondblclick: () => openTab([s.id]),
+    oncontextmenu: (e) => sessionMenu(e, s),
+    ...(q ? {} : rowDrag(`s:${s.id}`)),
+    ondragover: (e) => dragOverRow(e, `s:${s.id}`, s.folder || '', null),
+  }, grip(tr`끌어서 순서를 바꾸거나 폴더로 옮기기`),
+  h('span', { class: 'dot' }), h('span', { class: 'label' }, s.name), s.name !== s.host && h('span', { class: 'sub' }, s.host));
+
+  // 한 폴더 바로 아래의 줄들을 정해 둔 순서대로 그린다. 검색 중에는 맞는 세션이 있는 폴더만 남긴다.
   const build = (folder, depth) => {
     const out = [];
-    for (const f of S.folders.filter((x) => parentOf(x) === folder)) {
-      const kids = build(f, depth + 1);
-      if (q && !kids.length) continue;
-      const open = q || !S.collapsed.has(f);
-      out.push(h('div', {
-        class: 'node folder', style: pad(depth),
-        onclick: () => { if (S.collapsed.has(f)) S.collapsed.delete(f); else S.collapsed.add(f); renderTree(); },
-        oncontextmenu: (e) => folderMenu(e, f),
-      }, h('span', { class: 'caret' }, open ? '▾' : '▸'), h('span', { class: 'label' }, f.split('/').pop())));
-      if (open) out.push(...kids);
-    }
-    const here = S.sessions.filter((s) => (s.folder || '') === folder && match(s)).sort((a, b) => a.name.localeCompare(b.name));
-    for (const s of here) {
-      out.push(h('div', {
-        class: `node session${live.has(s.id) ? ' live' : ''}`, style: pad(depth), 'data-id': s.id,
-        title: `${s.user}@${s.host}:${s.port}${s.jumpId ? tr`  (점프: ${sessionById(s.jumpId)?.name || '?'})` : ''}${s.steps?.length ? tr`  (자동 입력 ${s.steps.length}단계)` : ''}`,
-        ondblclick: () => openTab([s.id]),
-        oncontextmenu: (e) => sessionMenu(e, s),
-      }, h('span', { class: 'dot' }), h('span', { class: 'label' }, s.name), s.name !== s.host && h('span', { class: 'sub' }, s.host)));
+    for (const key of orderOf(folder)) {
+      if (key.startsWith('f:')) {
+        const f = key.slice(2);
+        const kids = build(f, depth + 1);
+        if (q && !kids.length) continue;
+        const open = q || !S.collapsed.has(f);
+        out.push(folderRow(f, depth, open));
+        if (open) out.push(...kids);
+      } else {
+        const s = sessionById(key.slice(2));
+        if (s && match(s)) out.push(sessionRow(s, depth));
+      }
     }
     return out;
   };
@@ -475,9 +579,24 @@ function folderMenu(e, f) {
     inside.length > 0 && '-',
     { label: tr`여기에 새 세션`, icon: 'plus', hot: 'N', run: () => editSession(null, { folder: f }) },
     { label: tr`하위 폴더 만들기`, icon: 'newFolder', hot: 'F', run: () => newFolder(f) },
+    { label: tr`이름 바꾸기`, icon: 'edit', hot: 'E', run: () => renameFolder(f) },
     '-',
     { label: tr`폴더 삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteFolder(f).then(applyState, fail) },
   ]);
+}
+
+// 폴더 이름 바꾸기. 하위 폴더와 그 안의 세션도 따라가고, 접어 둔 상태도 새 이름으로 옮긴다.
+async function renameFolder(f) {
+  const cur = f.split('/').pop();
+  const name = await askText({ title: tr`폴더 "${cur}"의 새 이름`, value: cur });
+  if (name == null || name.trim() === cur) return;
+  try {
+    const r = await api.store.renameFolder(f, name);
+    S.collapsed = new Set([...S.collapsed].map((x) => (x === f ? r.path : x.startsWith(`${f}/`) ? r.path + x.slice(f.length) : x)));
+    applyState(r.state);
+  } catch (e) {
+    fail(e);
+  }
 }
 
 async function newFolder(parent = '') {
@@ -553,14 +672,44 @@ $('#snippetForm').addEventListener('submit', async (e) => {
 });
 
 // ---------- 작업 (파일 올리고 명령 실행) ----------
+// 작업 줄을 끌어 순서를 바꾼다. 지나가는 줄의 위나 아래로 바로 옮겨 보이고, 놓으면 그 순서를 저장한다.
+let draggingTask = null;
+const taskDrag = {
+  draggable: 'true',
+  ondragstart: (e) => {
+    draggingTask = e.currentTarget;
+    draggingTask.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', '');
+  },
+  ondragover: (e) => {
+    if (!draggingTask) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    const row = e.currentTarget;
+    if (row === draggingTask) return;
+    const r = row.getBoundingClientRect();
+    if (e.clientY < r.top + r.height / 2) row.before(draggingTask);
+    else row.after(draggingTask);
+  },
+  ondragend: () => {
+    const row = draggingTask;
+    draggingTask = null;
+    if (!row) return;
+    row.classList.remove('dragging');
+    const ids = $$('#deploys .task').map((n) => n.dataset.id);
+    if (ids.join() === S.deploys.map((dp) => dp.id).join()) return;
+    api.store.reorderDeploys(ids).then(applyState, (err) => { fail(err); renderDeploys(); });
+  },
+};
 function renderDeploys() {
-  // 이름은 한 줄을 다 쓰고, 그 아래에 어디서 무엇에 대해 도는지를 작게 적는다. 실행은 오른쪽 버튼으로만 한다 (줄을 누르면 편집).
+  // 줄에는 이름만 보인다 (사용자 의견). 어디서 무엇에 대해 도는지는 마우스를 올리면 나오는 설명에 둔다. 실행은 오른쪽 버튼으로만 한다 (줄을 누르면 편집).
   const nodes = S.deploys.map((dp) => {
     const session = sessionById(dp.sessionId);
-    const where = [session ? session.name : tr`현재 터미널`, dp.hosts.length === 1 ? dp.hosts[0] : dp.hosts.length > 1 ? tr`${dp.hosts.length}대` : ''].filter(Boolean).join(' · ');
     return h('div', {
-      class: 'node task',
-      title: `${dp.name}\n${session ? tr`세션: ${session.name}\n` : ''}${dp.hosts.length ? tr`반복할 서버: ${dp.hosts.join(', ')}\n` : ''}${dp.steps.map((st) => (st.expect ? tr`(출력 확인: ${st.wait})` : st.masked ? tr`(비밀값)` : st.send)).join('\n')}`,
+      class: 'node task', 'data-id': dp.id, ...taskDrag,
+      title: `${dp.name}\n${session ? tr`세션: ${session.name}\n` : tr`세션: 지금 선택된 터미널\n`}${dp.hosts.length ? tr`반복할 서버: ${dp.hosts.join(', ')}\n` : ''}${dp.steps.map((st) => (st.expect ? tr`(출력 확인: ${st.wait})` : st.masked ? tr`(비밀값)` : st.send)).join('\n')}`,
       onclick: () => editDeploy(dp),
       oncontextmenu: (e) => menu(e, [
         { label: tr`실행`, icon: 'play', hot: 'Enter', run: () => runDeploy(dp) },
@@ -572,7 +721,9 @@ function renderDeploys() {
         { label: tr`삭제`, icon: 'trash', hot: 'Backspace', danger: true, run: () => api.store.deleteDeploy(dp.id).then(applyState, fail) },
       ]),
     },
-    h('div', { class: 'task-text' }, h('span', { class: 'label' }, dp.name), h('span', { class: 'task-sub' }, where)),
+    // 손잡이: 순서를 바꿀 수 있다는 것을 보여 준다 (가로 세 줄). 줄의 다른 곳을 잡고 끌어도 된다.
+    h('span', { class: 'task-grip', title: tr`끌어서 순서 바꾸기` }, icon('grip')),
+    h('div', { class: 'task-text' }, h('span', { class: 'label' }, dp.name)),
     h('button', { class: 'task-run', title: tr`실행`, onclick: (e) => { e.stopPropagation(); runDeploy(dp); } }, icon('play')));
   });
   $('#deploys').replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'snip-empty' }, tr`"+ 작업"으로 파일 올리기부터 명령 실행까지 한 번에 할 작업을 만드세요. (예: jar 배포)`)]));
@@ -615,19 +766,18 @@ $('#btnTaskFile').onclick = (e) => menu(e, [
 ]);
 
 // 파일 선택, 확인, 업로드, 단계 입력은 모두 메인 프로세스가 한다. 비밀값은 화면으로 오지 않는다.
-// 세션을 지정한 작업은 그 세션의 터미널에서 돌린다. 지금 선택된 터미널이 그 세션이 아니면 새 탭으로 접속부터 한다.
+// 세션을 지정한 작업은 실행할 때마다 그 세션을 새 탭으로 열어 거기서 돌린다. 지정하지 않은 작업은 지금 선택된 터미널에서 돌린다.
 async function runDeploy(dp) {
   let pane = activePane();
   if (dp.sessionId) {
     const s = sessionById(dp.sessionId);
     if (!s) return toast(tr`작업에 지정한 세션을 찾을 수 없습니다`, true);
     if (s.steps?.length) return toast(tr`"접속 후 자동 입력"이 있는 세션은 작업에 지정할 수 없습니다. 터미널이 다른 서버로 넘어가면 파일과 명령이 어긋납니다`, true);
-    if (pane?.sessionId !== s.id || pane.state !== 'ready') {
-      openTab([s.id]);
-      pane = activePane();
-      // 접속에 실패하면 이유가 그 터미널에 찍힌다.
-      if (!await paneReady(pane)) return;
-    }
+    // 실행할 때마다 새 탭으로 연다 (사용자 의견). 쓰던 터미널에 명령이 섞이지 않고, 실행마다 화면이 따로 남는다.
+    openTab([s.id]);
+    pane = activePane();
+    // 접속에 실패하면 이유가 그 터미널에 찍힌다.
+    if (!await paneReady(pane)) return;
   } else if (pane?.state !== 'ready') {
     return toast(tr`연결된 터미널이 없습니다. 파일을 올릴 서버(베스천) 세션을 먼저 여세요`, true);
   }
@@ -1316,12 +1466,41 @@ const runLine = (r) => {
   const parts = [when, result, r.total ? tr`${r.step}/${r.total} 단계` : '', tr`${Math.round(r.ms / 1000)}초`, r.file, r.hosts.join(', '), r.error].filter(Boolean);
   return parts.join('  ');
 };
+// 실행 한 건: 요약 한 줄과, 출력이 남아 있으면 펼쳐 보는 버튼. 출력은 누를 때 메인 프로세스에서 복호화해 받아 온다.
+function runRow(r) {
+  const out = h('div', { class: 'run-out', hidden: true });
+  const btn = r.out > 0 && h('button', {
+    type: 'button', class: 'run-out-btn',
+    onclick: async () => {
+      if (!out.hidden) {
+        out.hidden = true;
+        btn.textContent = tr`출력 보기`;
+        return;
+      }
+      try {
+        if (!out.textContent) out.textContent = await api.store.deployRunOutput(r.rid);
+        out.hidden = false;
+        btn.textContent = tr`출력 접기`;
+      } catch (e) {
+        fail(e);
+      }
+    },
+  }, tr`출력 보기`);
+  return h('div', { class: 'run', 'data-rid': r.rid }, h('div', { class: 'run-line' }, h('span', {}, runLine(r)), btn), out);
+}
+// 출력은 실행이 끝난 조금 뒤에 저장된다. 그 작업의 기록 창이 열려 있으면 다시 읽어 "출력 보기"가 나타나게 한다.
+api.on('run:output', async (deployId) => {
+  if (logView?.type !== 'runs' || logView.id !== deployId || !$('#logDlg').open) return;
+  logView.runs = await api.store.deployRuns(deployId).catch(() => logView.runs);
+  renderLog();
+});
 function renderLog() {
   const body = $('#logBody');
   if (logView?.type === 'runs') {
     $('#logTitle').textContent = tr`실행 기록: ${logView.name}`;
-    $('#logNote').textContent = tr`이 작업을 언제 실행했고 어떻게 끝났는지 보여 줍니다. 명령의 출력과 비밀값은 남기지 않습니다. 다른 설정과 같이 암호화해 저장하며, 최근 300건까지 둡니다.`;
-    body.textContent = logView.runs.length ? logView.runs.map(runLine).join('\n') : tr`아직 실행한 적이 없습니다.`;
+    $('#logNote').textContent = tr`이 작업을 언제 실행했고 어떻게 끝났는지 보여 줍니다(최근 300건). 실행하는 동안 터미널에 나온 출력도 함께 남기며, "출력 보기"로 펼칩니다(최근 50건, 길면 가운데를 줄임). 비밀값은 남기지 않습니다. 모두 암호화해 저장합니다.`;
+    if (logView.runs.length) body.replaceChildren(...logView.runs.map(runRow));
+    else body.textContent = tr`아직 실행한 적이 없습니다.`;
   } else {
     const pane = S.panes.get(logView?.id);
     $('#logTitle').textContent = pane ? tr`기록: ${pane.name}` : tr`기록`;

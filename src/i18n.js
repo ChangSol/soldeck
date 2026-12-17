@@ -760,6 +760,38 @@
     "This file is protected with a passphrase",
   "암호가 맞지 않거나 파일이 손상되었습니다":
     "Wrong passphrase, or the file is damaged",
+  "세션: 지금 선택된 터미널\n":
+    "Session: the currently selected terminal\n",
+  "끌어서 순서를 바꾸거나 폴더로 옮기기":
+    "Drag to reorder or move into a folder",
+  "이름 바꾸기":
+    "Rename",
+  "폴더 \"{0}\"의 새 이름":
+    "New name for folder \"{0}\"",
+  "폴더를 찾을 수 없습니다":
+    "Folder not found",
+  "폴더 이름에 / 는 쓸 수 없습니다":
+    "A folder name cannot contain /",
+  "폴더를 자기 자신이나 하위 폴더 안으로 옮길 수 없습니다":
+    "A folder cannot be moved into itself or one of its subfolders",
+  "옮길 수 없는 항목입니다":
+    "This item cannot be moved",
+  "끌어서 순서를 바꾸거나 다른 폴더로 옮기기":
+    "Drag to reorder or move into another folder",
+  "같은 이름의 폴더가 이미 있습니다":
+    "A folder with that name already exists",
+  "출력 보기":
+    "Show output",
+  "출력 접기":
+    "Hide output",
+  "... (가운데 생략) ...":
+    "... (middle omitted) ...",
+  "이 실행의 출력은 남아 있지 않습니다":
+    "The output of this run is no longer kept",
+  "저장된 출력을 읽을 수 없습니다":
+    "The saved output could not be read",
+  "이 작업을 언제 실행했고 어떻게 끝났는지 보여 줍니다(최근 300건). 실행하는 동안 터미널에 나온 출력도 함께 남기며, \"출력 보기\"로 펼칩니다(최근 50건, 길면 가운데를 줄임). 비밀값은 남기지 않습니다. 모두 암호화해 저장합니다.":
+    "Shows when this task ran and how it ended (latest 300). The terminal output during each run is kept too; expand it with \"Show output\" (latest 50 runs, long output is trimmed in the middle). Secrets are never kept. Everything is stored encrypted.",
   "출력 확인 (보내지 않음)":
     "Check output (sends nothing)",
   "찾을 문구 (예: 기동 완료)":
@@ -848,8 +880,8 @@
     "Open Release Page",
   "실행할 세션":
     "Session to run in",
-  "지정하면 작업을 누를 때 이 세션에 접속부터 하고 그 터미널에서 실행합니다.":
-    "If set, clicking the task first connects to this session and runs in that terminal.",
+  "지정하면 실행할 때마다 이 세션을 새 탭으로 열고 그 터미널에서 실행합니다. 지정하지 않으면 지금 선택된 터미널에서 실행합니다.":
+    "If set, every run opens this session in a new tab and runs there. If not set, the task runs in the currently selected terminal.",
   "지정 안 함 (지금 선택된 터미널에서 실행)":
     "Not set (run in the currently selected terminal)",
   "작업에 지정한 세션을 찾을 수 없습니다":

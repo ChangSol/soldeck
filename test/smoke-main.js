@@ -331,17 +331,43 @@ async function run(win) {
   const tabsBefore = await js(`S.tabs.length`);
   await js(`[...$$('#deploys .task')].find((n) => n.textContent.includes('sess-test')).querySelector('.task-run').click(); true`);
   R.deploySession = await until(`S.tabs.length === ${tabsBefore + 1} && activePane().name === 'dev-2' && ${flat}.includes('auto-conn-9 drop.txt')`, 15000);
+  // 그 세션의 터미널이 이미 열려 선택돼 있어도, 다시 실행하면 또 새 탭으로 연다
+  await settle();
+  const firstPane = await js(`activePane().id`);
+  await js(`[...$$('#deploys .task')].find((n) => n.textContent.includes('sess-test')).querySelector('.task-run').click(); true`);
+  R.deploySession = R.deploySession && await until(`S.tabs.length === ${tabsBefore + 2} && activePane().id !== ${JSON.stringify(firstPane)} && activePane().name === 'dev-2' && ${flat}.includes('auto-conn-9 drop.txt')`, 15000);
   openAnswer = [path.join(T.tmp, 'back')];
+  await js(`closeTab(S.activeTab); true`);
   await js(`closeTab(S.activeTab); true`);
 
   // 작업 목록: 줄을 누르면 실행하지 않고 편집 창이 열린다 (실행은 오른쪽 버튼으로만). 이름 아래에 세션이 보인다
   R.taskRow = await js(`(() => {
     const node = [...$$('#deploys .task')].find((n) => n.textContent.includes('sess-test'));
-    const sub = node.querySelector('.task-sub').textContent;
+    const sub = node.getAttribute('title') || node.dataset.tip || '';
     node.click();
-    const ok = $('#deployDlg').open && $('#deployForm').elements.name.value === 'sess-test' && sub.includes('dev-2') && !!node.querySelector('.task-run');
+    const ok = $('#deployDlg').open && $('#deployForm').elements.name.value === 'sess-test' && sub.includes('dev-2') && !!node.querySelector('.task-run') && !node.querySelector('.task-sub') && node.querySelector('.label').textContent === 'sess-test';
     $('#deployDlg').close();
     return ok;
+  })()`);
+
+  // 작업 줄을 끌어 순서를 바꾸면 그 순서로 저장된다 (맨 아래 작업을 맨 위로)
+  R.taskReorder = await js(`(async () => {
+    const before = S.deploys.map((d) => d.name);
+    const rows = [...$$('#deploys .task')];
+    const dt = new DataTransfer();
+    const last = rows.at(-1);
+    last.dispatchEvent(new DragEvent('dragstart', { dataTransfer: dt, bubbles: true }));
+    const r = rows[0].getBoundingClientRect();
+    rows[0].dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 2 }));
+    const shown = $$('#deploys .task')[0] === last;
+    last.dispatchEvent(new DragEvent('dragend', { dataTransfer: dt, bubbles: true }));
+    await new Promise((res) => setTimeout(res, 300));
+    const after = S.deploys.map((d) => d.name);
+    const saved = (await api.store.get()).deploys.map((d) => d.name);
+    const want = [before.at(-1), ...before.slice(0, -1)];
+    const ignored = (await api.store.reorderDeploys(['nope', 5, null])).deploys.map((d) => d.name);
+    return shown && before.length >= 3 && after.join() === want.join() && saved.join() === want.join() && ignored.join() === want.join()
+      && !$('#deploys .task.dragging') && !$('#deployDlg').open && $$('#deploys .task .task-grip').length === after.length;
   })()`);
 
   await wait(200);
@@ -374,6 +400,29 @@ async function run(win) {
   const expectFail = await runExpect('expect-fail', [{ wait: promptEnd, send: 'echo nope-$((1+1))' }, { wait: 'never-appears-here', expect: true }, { wait: promptEnd, send: 'echo must-not-$((40+4))' }]);
   R.deployExpectRun = expectOk === 'done' && afterRan && expectFail === 'nomatch' && !(await js(`${flat}.includes('must-not-44')`));
   if (!R.deployExpectRun) console.log('    deployExpectRun', { expectOk, afterRan, expectFail });
+
+  // F6c. 실행 기록의 출력: 작업을 돌린 동안 터미널에 나온 출력이 암호화되어 남고, 기록 창에서 펼쳐 본다. 기록을 지우면 파일도 지워진다
+  await settle();
+  await js(`api.store.saveDeploy({ name: 'out-test', upload: false, steps: [{ wait: ${JSON.stringify(promptEnd)}, send: 'echo out-$((50+5)) done' }] }).then(applyState)`);
+  await js(`[...$$('#deploys .task')].find((n) => n.textContent.includes('out-test')).querySelector('.task-run').click(); true`);
+  const outId = await js(`S.deploys.find((d) => d.name === 'out-test').id`);
+  const outSaved = await until(`api.store.deployRuns(${JSON.stringify(outId)}).then((r) => r.length === 1 && r[0].out > 0)`, 25000);
+  const outRun = await js(`api.store.deployRuns(${JSON.stringify(outId)}).then((r) => r[0])`);
+  const outText = outSaved ? await js(`api.store.deployRunOutput(${JSON.stringify(outRun?.rid || '')})`) : '';
+  const outFile = path.join(T.userData, 'runs', `${outRun?.rid}.enc`);
+  const outOnDisk = fs.existsSync(outFile) && !fs.readFileSync(outFile).includes('out-55') && (fs.statSync(outFile).mode & 0o077) === 0;
+  const outBadId = await js(`api.store.deployRunOutput('../sessions').then(() => false, () => true)`);
+  await js(`showRuns(S.deploys.find((d) => d.name === 'out-test')); true`);
+  await until(`!!$('#logBody .run-out-btn')`, 3000);
+  await js(`$('#logBody .run-out-btn').click(); true`);
+  const outShown = await until(`!$('#logBody .run-out').hidden && $('#logBody .run-out').textContent.includes('out-55 done')`, 3000);
+  await js(`$('#logClear').click(); true`);
+  const outCleared = await until(`api.store.deployRuns(${JSON.stringify(outId)}).then((r) => r.length === 0)`, 3000) && !fs.existsSync(outFile);
+  await js(`$('#logDlg').close(); true`);
+  await until(`!popouts.has('logDlg')`, 2000);
+  await js(`api.store.deleteDeploy(${JSON.stringify(outId)}).then(applyState)`);
+  R.runOutput = outSaved && outText.includes('out-55 done') && !outText.includes('\x1b') && outOnDisk && outBadId && outShown && outCleared;
+  if (!R.runOutput) console.log('    runOutput', { outSaved, outText: outText.slice(0, 200), outOnDisk, outBadId, outShown, outCleared });
 
   // F6b. 중단 버튼: 입력해 둔 명령을 실행하지 않고 멈춘다
   await settle();
@@ -533,6 +582,106 @@ async function run(win) {
   if (!R.taskTransfer) console.log('    taskTransfer', { exportPlain, exportLocked, importLocked, importAsk, importBad, imported, secretTitle });
   openAnswer = [path.join(T.tmp, 'back')];
   for (const name of ['xfer-test', 'xfer-test (가져옴)', 'xfer-test (가져옴 2)']) await js(`api.store.deleteDeploy(S.deploys.find((d) => d.name === ${JSON.stringify(name)})?.id).then(applyState)`);
+
+  // 세션 목록: 줄마다 손잡이가 있고, 세션을 끌어 순서를 바꾸거나 폴더 안으로 넣는다 (폴더 줄의 가운데에 놓기)
+  R.sessionDrag = await js(`(async () => {
+    const sRow = (name) => [...$$('#tree .node.session')].find((n) => n.querySelector('.label').textContent === name);
+    const fRow = (p) => [...$$('#tree .node.folder')].find((n) => n.dataset.path === p);
+    // from 줄을 to 줄의 세로 위치 at(0 위 ~ 1 아래)에 끌어다 놓는다. 놓기 직전 to 줄의 표시(class)를 돌려준다
+    globalThis.__drag = async (from, to, at, drop = true) => {
+      const dt = new DataTransfer();
+      from.dispatchEvent(new DragEvent('dragstart', { dataTransfer: dt, bubbles: true }));
+      const r = to.getBoundingClientRect();
+      to.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + r.height * at }));
+      const marked = to.className;
+      if (drop) to.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      from.dispatchEvent(new DragEvent('dragend', { dataTransfer: dt, bubbles: true }));
+      await new Promise((res) => setTimeout(res, 300));
+      return marked;
+    };
+    globalThis.__names = (folder) => (S.order[folder] || []).map((k) => (k.startsWith('s:') ? sessionById(k.slice(2)).name : k.slice(2)));
+    const devFolder = S.sessions.find((s) => s.name === 'dev-1').folder;
+    const before = __names(devFolder).join();
+    const grips = $$('#tree .node .tree-grip').length === $$('#tree .node').length;
+    const mark1 = await __drag(sRow('dev-3'), sRow('dev-1'), 0.1);
+    const saved = (await api.store.get()).order[devFolder].join() === S.order[devFolder].join();
+    const reordered = __names(devFolder).join() === 'dev-3,dev-1,dev-2' && saved;
+    const mark1b = await __drag(sRow('dev-3'), sRow('dev-2'), 0.9);
+    const restored = __names(devFolder).join() === before;
+    const from = S.sessions.find((s) => s.name === 'bastion').folder;
+    const mark2 = await __drag(sRow('bastion'), fRow(devFolder), 0.5);
+    const moved = S.sessions.find((s) => s.name === 'bastion').folder === devFolder && __names(devFolder).at(-1) === 'bastion';
+    applyState((await api.store.moveItem('s:' + __sid('bastion'), from, null)).state);
+    const back = S.sessions.find((s) => s.name === 'bastion').folder === from;
+    const badFolder = await api.store.moveItem('s:' + __sid('bastion'), 'no/such/folder', null).then(() => false, (e) => /폴더를 찾을 수 없습니다/.test(e.message));
+    const ok = grips && before === 'dev-1,dev-2,dev-3' && mark1.includes('drop-before') && reordered && mark1b.includes('drop-after') && restored
+      && mark2.includes('drop-into') && moved && back && badFolder && !$('#tree .drop-before, #tree .drop-after, #tree .drop-into, #tree .dragging');
+    return ok || JSON.stringify({ grips, before, mark1, reordered, mark1b, restored, mark2, moved, back, badFolder });
+  })()`);
+  if (R.sessionDrag !== true) { console.log('    sessionDrag', R.sessionDrag); R.sessionDrag = false; }
+  R.folderRename = await js(`(async () => {
+    const devFolder = S.sessions.find((s) => s.name === 'dev-1').folder;
+    const top = devFolder.split('/')[0];
+    const r = await api.store.renameFolder(top, 'renamed-top');
+    applyState(r.state);
+    const moved = S.sessions.find((s) => s.name === 'dev-1').folder === devFolder.replace(top, 'renamed-top') && S.folders.includes('renamed-top') && !S.folders.includes(top);
+    const dup = await api.store.renameFolder('renamed-top', S.folders.find((f) => !f.includes('/') && f !== 'renamed-top')).then(() => false, (e) => /이미 있습니다/.test(e.message));
+    const slash = await api.store.renameFolder('renamed-top', 'a/b').then(() => false, (e) => /쓸 수 없습니다/.test(e.message));
+    const empty = await api.store.renameFolder('renamed-top', '  ').then(() => false, (e) => /이름을 입력/.test(e.message));
+    applyState((await api.store.renameFolder('renamed-top', top)).state);
+    const restored = S.sessions.find((s) => s.name === 'dev-1').folder === devFolder;
+    // 우클릭 메뉴에 "이름 바꾸기"가 있다
+    const folderRow = [...$$('#tree .node.folder')].find((n) => n.dataset.path === top);
+    folderRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 200 }));
+    const inMenu = [...document.querySelectorAll('.ctx .item')].some((n) => n.textContent.includes('이름 바꾸기'));
+    closeMenu();
+    return moved && dup && slash && empty && restored && inMenu;
+  })()`);
+
+  // 폴더와 세션은 한 단계 안에서 섞어 놓을 수 있다: 폴더를 세션 아래로, 폴더를 다른 폴더 안으로. 자기 하위로는 못 옮긴다. 접기 표시는 아이콘이다
+  R.folderDrag = await js(`(async () => {
+    const sRow = (name) => [...$$('#tree .node.session')].find((n) => n.querySelector('.label').textContent === name);
+    const fRow = (p) => [...$$('#tree .node.folder')].find((n) => n.dataset.path === p);
+    const before = __names('');
+    const [a, b] = before.filter((n) => S.folders.includes(n));
+    const lone = before.find((n) => !S.folders.includes(n));
+    const inB = S.sessions.find((s) => s.folder === b).name;
+    // 폴더 a 를 맨 위 단계의 세션 아래로
+    const m1 = await __drag(fRow(a), sRow(lone), 0.9);
+    const rows = [...$$('#tree .node')];
+    const below = __names('').indexOf(a) === __names('').indexOf(lone) + 1 && rows.indexOf(fRow(a)) > rows.indexOf(sRow(lone))
+      && (await api.store.get()).order[''].join() === S.order[''].join();
+    // 폴더 b 를 폴더 a 안으로 (가운데에 놓기): 경로가 바뀌고 그 안의 세션이 따라간다
+    const m2 = await __drag(fRow(b), fRow(a), 0.5);
+    const nested = a + '/' + b;
+    const inside = S.folders.includes(nested) && !S.folders.includes(b) && S.sessions.find((s) => s.name === inB).folder === nested && !!fRow(nested);
+    // 자기 하위 폴더로는 옮길 수 없다 (끌어도 놓을 자리가 생기지 않는다)
+    const self = await api.store.moveItem('f:' + a, nested, null).then(() => false, (e) => /하위 폴더/.test(e.message));
+    const m3 = await __drag(fRow(a), fRow(nested), 0.5, false);
+    const noMark = !/drop-/.test(m3) && __names('').includes(a);
+    const dupName = await api.store.addFolder(b).then(applyState).then(() => api.store.moveItem('f:' + nested, '', null)).then(() => false, (e) => /이미 있습니다/.test(e.message));
+    await api.store.deleteFolder(b).then(applyState);
+    // 되돌리기
+    applyState((await api.store.moveItem('f:' + nested, '', null)).state);
+    for (const n of before) applyState((await api.store.moveItem(S.folders.includes(n) ? 'f:' + n : 's:' + __sid(n), '', null)).state);
+    const restored = __names('').join() === before.join() && S.sessions.find((s) => s.name === inB).folder === b;
+    // 폴더 이름이 __proto__, constructor 여도 순서가 저장되고 목록에 보인다
+    applyState(await api.store.addFolder('__proto__'));
+    applyState(await api.store.addFolder('constructor'));
+    applyState((await api.store.moveItem('s:' + __sid(lone), '__proto__', null)).state);
+    applyState((await api.store.moveItem('f:constructor', '__proto__', null)).state);
+    const odd = (await api.store.get()).order;
+    const oddOk = Object.hasOwn(odd, '__proto__') && odd['__proto__'].length === 2 && S.sessions.find((s) => s.name === lone).folder === '__proto__'
+      && !!fRow('__proto__') && !!fRow('__proto__/constructor') && !!sRow(lone) && Object.getPrototypeOf(odd) === Object.prototype;
+    applyState((await api.store.moveItem('s:' + __sid(lone), '', null)).state);
+    await api.store.deleteFolder('__proto__').then(applyState);
+    for (const n of before) applyState((await api.store.moveItem(S.folders.includes(n) ? 'f:' + n : 's:' + __sid(n), '', null)).state);
+    const oddGone = !S.folders.some((f) => f.includes('__proto__') || f.includes('constructor')) && __names('').join() === before.join();
+    const ok = !!a && !!b && !!lone && oddOk && oddGone && m1.includes('drop-after') && below && m2.includes('drop-into') && inside && self && noMark && dupName && restored
+      && !!$('#tree .node.folder .caret svg.ic');
+    return ok || JSON.stringify({ before, now: __names(''), oddOk, oddGone, m1, below, m2, inside, self, m3, noMark, dupName, restored, folders: S.folders });
+  })()`);
+  if (R.folderDrag !== true) { console.log('    folderDrag', R.folderDrag); R.folderDrag = false; }
 
   // G. 저장된 비밀번호로 접속 / 틀린 비밀번호
   await js(`openTab([__sid('pw-saved')]); true`);

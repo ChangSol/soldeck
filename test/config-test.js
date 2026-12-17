@@ -103,6 +103,12 @@ try {
     JSON.stringify({ soldeck: 'soldeck-tasks', version: 1, tasks: [{ name: 'x', steps: Array(21).fill({ kind: 'cmd', send: 'ls', wait: '' }) }] })]) {
     assert.throws(() => transfer.unpack(bad, null), (e) => e.code === 'FORMAT', bad.slice(0, 60));
   }
+  // 실행 기록의 출력: 색과 커서 제어를 빼고, 덮어쓴 줄(진행률)은 마지막 모습만 남기고, 이번에 쓴 비밀값은 가린다
+  const deployLib = require('../src/deploy');
+  assert.strictEqual(deployLib.cleanOutput('\x1b[32mok\x1b[0m\r\napp.jar  40%\rapp.jar 100%\r\nabx\b\bc\r\n\x1b]0;title\x07$ '), 'ok\napp.jar 100%\nac\n$ ');
+  assert.strictEqual(deployLib.cleanOutput('a\tb\x00\x07c\r'), 'a\tbc');
+  assert.strictEqual(deployLib.scrub('echo hunter22; echo hunter2; ab', ['hunter2', 'hunter22', 'ab', null]), 'echo (비밀값); echo (비밀값); ab');
+
   // 숨은 문자로 확인 창과 다른 명령을 넣지 못한다 (줄 지우기, 이스케이프, 글자 방향 뒤집기, 폭 없는 문자)
   for (const bad of ['echo safe\u0015rm -rf ~', 'ls \u001b[2K', 'cat \u202Egpj.exe', 'ls\u200b -la']) {
     const file = JSON.stringify({ soldeck: 'soldeck-tasks', version: 1, tasks: [{ name: 'x', steps: [{ kind: 'cmd', send: bad, wait: '' }] }] });

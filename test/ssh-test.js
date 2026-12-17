@@ -402,6 +402,25 @@ async function shellRun(paneId, sessionId, command, expect) {
     assert.strictEqual(await ssh.runAuto('d3', expectSteps('sh hang.sh'), { tag: '작업', timeout: 1500 }), 'timeout');
     assert.deepStrictEqual(autoLines, ['sh hang.sh']);
 
+    // 출력 받아 적기: 단계를 다 입력한 뒤에 나오는 마지막 명령의 출력까지 받고, 프롬프트에서 출력이 멈추면 끝낸다
+    autoLines.length = 0;
+    autoScript = { banner: '$ ', reply: (line) => (line === 'sh restart.sh' ? '\r\n\x1b[32mstarting\x1b[0m\r\nload 10%\rload 100%\r\n[dev] 기동 완료\r\n$ ' : '\r\n$ ') };
+    await autoOpen('d4', 'plain');
+    assert.strictEqual(ssh.startCapture('nope'), null);
+    const cap = ssh.startCapture('d4');
+    assert.strictEqual(await ssh.runAuto('d4', [{ wait: '', send: 'echo one', masked: false }, { wait: '', send: 'sh restart.sh', masked: false }], { tag: '작업' }), 'done');
+    const capStart = Date.now();
+    const captured = deploy.cleanOutput(await cap.finish(20000));
+    assert(captured.includes('starting') && captured.includes('load 100%') && captured.includes('[dev] 기동 완료') && !captured.includes('\x1b') && !captured.includes('load 10%'), JSON.stringify(captured));
+    assert(Date.now() - capStart < 6000, 'capture must end soon after the prompt returns');
+    // 받아 적기를 끝낸 뒤의 출력은 더 받지 않고, 연결이 닫히면 기다리지 않고 끝낸다
+    const cap2 = ssh.startCapture('d4');
+    const closing = cap2.finish(20000);
+    ssh.close('d4');
+    const closeStart = Date.now();
+    await closing;
+    assert(Date.now() - closeStart < 2000, 'capture must end when the pane closes');
+
     console.log('11. 닫기');
     ssh.close('p1');
     assert.strictEqual(closedFlag(), false, 'user-initiated close must not fire onClose');

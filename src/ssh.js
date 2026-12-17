@@ -1,4 +1,5 @@
 'use strict';
+const { StringDecoder } = require('string_decoder');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -473,6 +474,7 @@ function runSteps(entry, steps, cb, opts = {}) {
 function teardown(entry) {
   entry.closed = true;
   entry.auto?.stop();
+  for (const tap of entry.taps || []) tap(null); // 받아 적던 쪽에 닫혔음을 알린다
   for (const c of [...entry.clients].reverse()) {
     try {
       c.end();
@@ -482,7 +484,7 @@ function teardown(entry) {
 
 async function open(paneId, sessionId, cols, rows, cb) {
   close(paneId);
-  const entry = { clients: [], stream: null, sftp: null, auto: null, closed: false, cb, tail: '' };
+  const entry = { clients: [], stream: null, sftp: null, auto: null, closed: false, cb, tail: '', taps: new Set() };
   conns.set(paneId, entry);
   try {
     const chain = buildChain(sessionId);
@@ -522,6 +524,7 @@ async function open(paneId, sessionId, cols, rows, cb) {
       // 작업을 시작할 때 지금 셸 프롬프트가 떠 있는지 보려고 출력의 끝부분만 메모리에 둔다.
       entry.tail = (entry.tail + d.toString()).slice(-2000);
       entry.auto?.feed(d);
+      for (const tap of entry.taps) tap(d);
     };
     stream.on('data', onData);
     stream.stderr.on('data', onData);
@@ -654,6 +657,69 @@ async function runAuto(paneId, steps, opts) {
   return runSteps(entry, steps, entry.cb, { ...opts, promptOnly: true, seed: entry.tail, log: (text) => log(paneId, `${label} ${text}`.trim()) });
 }
 
+// ---- 터미널 출력 받아 적기 (작업 실행 기록용) ----
+// 지금부터 이 터미널에 나오는 출력을 메모리에 받아 적는다. 터미널에는 아무것도 보내지 않는다.
+// 너무 길면 앞부분 조금과 끝부분을 남기고 가운데를 버린다.
+// finish(waitMs): 마지막 명령의 출력이 끝날 때까지 더 받은 뒤 받아 적은 글을 돌려준다. 끝났다고 보는 때는
+// 프롬프트로 끝난 줄에서 출력이 잠깐 멈췄을 때, 프롬프트가 아니어도 출력이 한동안 없을 때, waitMs 가 지났을 때,
+// 연결이 닫히거나 다른 자동 입력이 시작됐을 때다.
+const CAPTURE_HEAD = 64 * 1024;
+const CAPTURE_TAIL = 960 * 1024;
+const CAPTURE_QUIET = 1500;
+const CAPTURE_IDLE = 15000;
+function startCapture(paneId) {
+  const entry = conns.get(paneId);
+  if (!entry?.stream) return null;
+  const decoder = new StringDecoder('utf8');
+  let head = '';
+  let body = '';
+  let cut = false;
+  let wake = () => {};
+  const tap = (d) => {
+    if (d) {
+      body += decoder.write(d);
+      if (body.length > CAPTURE_HEAD + CAPTURE_TAIL) {
+        if (!cut) {
+          head = body.slice(0, CAPTURE_HEAD);
+          cut = true;
+        }
+        body = body.slice(-CAPTURE_TAIL);
+      }
+    }
+    wake();
+  };
+  entry.taps.add(tap);
+  const text = () => {
+    entry.taps.delete(tap);
+    return cut ? `${head}\n\n${tr`... (가운데 생략) ...`}\n\n${body}` : body;
+  };
+  return {
+    cancel: () => { entry.taps.delete(tap); },
+    finish: (waitMs) => new Promise((resolve) => {
+      let quiet = null;
+      let idle = null;
+      const done = () => {
+        clearTimeout(quiet);
+        clearTimeout(idle);
+        clearTimeout(deadline);
+        wake = () => {};
+        resolve(text());
+      };
+      const deadline = setTimeout(done, waitMs);
+      wake = () => {
+        clearTimeout(quiet);
+        clearTimeout(idle);
+        if (entry.closed || entry.auto) return done();
+        quiet = setTimeout(() => {
+          if (PROMPT.test(body.slice(-2000).replace(ANSI, '').split(/[\r\n]/).pop().trim())) done();
+        }, CAPTURE_QUIET);
+        idle = setTimeout(done, CAPTURE_IDLE);
+      };
+      wake();
+    }),
+  };
+}
+
 // 진행 중인 자동 입력(접속 후 자동 입력, 작업)을 사용자가 멈춘다.
 function stopAuto(paneId) {
   conns.get(paneId)?.auto?.stop(tr`남은 단계를 중단했습니다`);
@@ -672,4 +738,4 @@ function getSftp(paneId) {
   return entry.sftp;
 }
 
-module.exports = { init, open, write, resize, close, closeAll, count, getSftp, cwd, log, checkAuto, runAuto, stopAuto };
+module.exports = { init, open, write, resize, close, closeAll, count, getSftp, cwd, log, checkAuto, runAuto, stopAuto, startCapture };
