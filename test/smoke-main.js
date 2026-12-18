@@ -175,6 +175,163 @@ async function run(win) {
   await cmdKey('KeyK', 'k');
   R.clearKey = await js(`__screen(activePane()).split('\\n').filter((l) => l.trim()).length <= 1 && !__screen(activePane()).includes('k-23')`);
 
+  // D3b. 터미널 찾기: Cmd+F 로 열고, 칠 때마다 맨 아래부터 위로 찾고, Enter/Shift+Enter/Cmd+G 로 옮기며 몇 번째인지 보여 준다.
+  // 찾은 곳은 선택되지만 클립보드에 복사하지 않는다. 방식(대소문자, 정규식)은 저장되고, 잘못된 정규식은 오류로 보인다.
+  // 명령 줄 자체(fx-$((1+1)))는 fx-2 와 맞지 않으므로, 출력 줄 하나에 있는 세 곳(0, 5, 11번째 칸)만 찾힌다.
+  await settle();
+  await js(`onInput(activePane(), 'echo fx-$((1+1)) fx-$((1+1))X fx-$((1+1))x\\r'); true`);
+  const fxShown = await until(`__screen(activePane()).includes('fx-2 fx-2X fx-2x')`, 6000);
+  await settle();
+  await js(`activePane().term.focus(); true`);
+  const clipsBefore = clips.length;
+  const find = {
+    type: (v) => js(`(() => { const i = activePane().find.input; i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input')); return true; })()`),
+    key: (k, extra = {}) => js(`activePane().find.input.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, ...${JSON.stringify(extra)}, bubbles: true, cancelable: true })); true`),
+    opt: (k) => js(`activePane().find.opts.${k}.click(); true`),
+    // 찾기 칸의 개수 표시와 지금 선택된 곳. 선택은 글자(정규식 가능)나, 출력 줄에서 시작하는 칸 번호로 준다.
+    // 맞지 않으면 실제 값을 남겨 결과에 함께 보인다.
+    is: async (count, sel) => {
+      const m = (v) => (v instanceof RegExp ? `${v}.test` : `${JSON.stringify(v)} === `);
+      const at = typeof sel === 'number' ? ` && activePane().term.getSelectionPosition()?.start.x === ${sel}`
+        : sel === undefined ? '' : ` && ${m(sel)}(activePane().term.getSelection())`;
+      const ok = await until(`${m(count)}(activePane().find.count.textContent)${at}`, 2000);
+      if (!ok) findSeen.push(`${count}|${sel} -> ${await js(`JSON.stringify([activePane().find.count.textContent, activePane().term.getSelection(), activePane().term.getSelectionPosition()?.start.x])`)}`);
+      return ok;
+    },
+  };
+  const findSeen = [];
+  await cmdKey('KeyF', 'f');
+  const findOpen = await js(`!activePane().find.el.hidden && document.activeElement === activePane().find.input && activePane().find.input.placeholder === '터미널에서 찾기'`);
+  await find.type('FX-2');
+  const typed = await find.is('3/3', 11) && await until(`document.querySelectorAll('.xterm-find-result-decoration').length >= 3`, 2000);
+  fs.writeFileSync(path.join(T.tmp, 'smoke-find.png'), (await win.webContents.capturePage()).toPNG());
+  // 처음엔 맨 아래(최근 출력)의 마지막 곳을 고른다. Enter 는 위로, Shift+Enter 는 아래로, Cmd+G 는 위로
+  await find.key('Enter');
+  const stepUp = await find.is('2/3', 5);
+  await find.key('Enter', { shiftKey: true });
+  const stepDown = await find.is('3/3', 11);
+  await cmdKey('KeyG', 'g');
+  const cmdG = await find.is('2/3', 5);
+  await wait(400);
+  const notCopied = clips.length === clipsBefore;
+  // 찾기 칸이 열린 채 터미널 글자를 누르면 칠하기와 다시 세기를 멈춘다. 찾은 바로 그 자리를 직접 다시 고르면 평소처럼 복사된다
+  const clickStops = await js(`(() => {
+    const pane = activePane();
+    const t = pane.term;
+    const p = t.getSelectionPosition();
+    const scr = pane.termEl.querySelector('.xterm-screen');
+    const r = scr.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + 2, clientY: r.top + 2 };
+    scr.dispatchEvent(new MouseEvent('mousedown', at));
+    document.dispatchEvent(new MouseEvent('mouseup', at));
+    t.clearSelection();
+    t.select(p.start.x, p.start.y, p.end.x - p.start.x);
+    return pane.find.res === null && pane.find.count.textContent === '' && !pane.find.el.hidden;
+  })()`) && await until(`document.querySelectorAll('.xterm-find-result-decoration').length === 0`, 2000);
+  await wait(400);
+  const manualCopied = clips.length === clipsBefore + 1 && clips.at(-1) === 'fx-2';
+  // 찾기 칸에서 Enter 를 누르면 다시 찾는다
+  await find.key('Enter');
+  const resumed = await find.is(/^[123]\/3$/);
+  await find.opt('caseSensitive');
+  const caseNone = await find.is('결과 없음') && await js(`activePane().find.input.classList.contains('bad') && activePane().find.opts.caseSensitive.classList.contains('on')`);
+  await find.type('fx-2X');
+  const caseOne = await find.is('1/1', 'fx-2X');
+  await find.opt('caseSensitive');
+  await find.opt('regex');
+  await find.type('fx-\\d[xX]');
+  const regex = await find.is(/^[12]\/2$/, /^fx-2[xX]$/);
+  // 잘못된 정규식과 빈 글자와도 맞는 식은 찾지 않고 오류를 보인다 (이유는 툴팁)
+  await find.type('fx-(');
+  const regexBad = await find.is('정규식 오류') && await js(`!!activePane().find.count.dataset.tip && !activePane().find.count.hasAttribute('title')`) && await until(`document.querySelectorAll('.xterm-find-result-decoration').length === 0`, 2000);
+  await find.type('x*');
+  const regexEmpty = await find.is('정규식 오류');
+  const saved = await js(`JSON.parse(localStorage.getItem('pref:findOpts')).regex === true`);
+  await find.opt('regex');
+  await find.type('fx-2');
+  const regexOff = await find.is('3/3', 11) && await js(`JSON.parse(localStorage.getItem('pref:findOpts')).regex === false`);
+  // Esc 로 닫으면 칠한 것은 지우고, 찾은 곳의 선택과 찾던 글자는 남긴다. 포커스는 터미널로 돌아간다.
+  // 출력이 막 멈춘 직후에 닫아도 마찬가지다. 애드온은 출력이 멈추고 200ms 뒤에 다시 찾도록 예약하는데,
+  // 그 사이에 닫으면 예약된 다시 찾기가 닫은 뒤에 돌며 선택을 지우지 않아야 한다 (출력이 멈추고 60ms 뒤에 닫는다)
+  await js(`new Promise((done) => {
+    const p = activePane();
+    let t = 0;
+    const d = p.term.onWriteParsed(() => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        d.dispose();
+        p.find.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        done(true);
+      }, 60);
+    });
+    onInput(p, 'echo tick-$((1+1))\\r');
+  })`);
+  await wait(800);
+  const closed = await js(`activePane().find.el.hidden && document.activeElement === activePane().term.textarea && activePane().term.getSelectionPosition()?.start.x === 11 && activePane().find.input.value === 'fx-2' && activePane().find.res === null`)
+    && await until(`document.querySelectorAll('.xterm-find-result-decoration').length === 0`, 2000);
+  await until(`__screen(activePane()).includes('tick-2')`, 6000);
+  await settle();
+  // 닫힌 채로 메뉴의 "위로 찾기"를 고르면 다시 보이고, 마지막으로 찾은 곳에서 한 칸 위로 간다
+  menuClick('위로 찾기');
+  const reopened = await find.is('2/3', 5) && await js(`!activePane().find.el.hidden`);
+  await find.key('Escape');
+  // 터미널에서 글자를 골라 둔 채로 열면 그 글자로 찾고, 고른 그 자리에 머문다
+  await js(`(() => {
+    const t = activePane().term;
+    const b = t.buffer.active;
+    let row = -1;
+    for (let i = 0; i < b.length; i++) if (b.getLine(i).translateToString(true).startsWith('fx-2 fx-2X')) row = i;
+    t.clearSelection();
+    t.select(0, row, 4);
+    return true;
+  })()`);
+  await cmdKey('KeyF', 'f');
+  const prefill = await js(`activePane().find.input.value === 'fx-2'`) && await find.is('1/3', 0);
+  // 화면을 지우면(Cmd+K) 다시 센다
+  await cmdKey('KeyK', 'k');
+  const cleared = await find.is('결과 없음');
+  await find.key('Escape');
+  // 정규식으로 찾는 중에 고른 글자로 열면, 그 글자 그대로 찾도록 특수문자를 이스케이프해 넣는다
+  await js(`onInput(activePane(), "echo 'rx-(1)'\\r"); true`);
+  await until(`/^rx-\\(1\\)$/m.test(__screen(activePane()))`, 6000);
+  await settle();
+  await js(`(() => {
+    toggleFindOpt('regex');
+    const t = activePane().term;
+    const b = t.buffer.active;
+    let row = -1;
+    for (let i = 0; i < b.length; i++) if (b.getLine(i).translateToString(true) === 'rx-(1)') row = i;
+    t.clearSelection();
+    t.select(0, row, 6);
+    return true;
+  })()`);
+  await cmdKey('KeyF', 'f');
+  const regexPrefill = await js(`activePane().find.input.value === 'rx-\\\\(1\\\\)'`) && await find.is('2/2', 0);
+  await js(`toggleFindOpt('regex'); true`);
+  await find.key('Escape');
+  // 터미널 우클릭 메뉴에도 있다
+  const inMenu = await js(`(() => {
+    activePane().termEl.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    const ok = [...$$('.ctx .mk')].some((k) => k.textContent === '⌘F');
+    closeMenu();
+    return ok;
+  })()`);
+  // 우클릭 메뉴를 키보드로 골라 "찾기..."를 실행해도 포커스는 찾기 칸에 간다 (터미널로 되돌리지 않는다)
+  const menuKeyFocus = await js(`(() => {
+    activePane().term.focus();
+    activePane().termEl.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    const idx = [...$$('.ctx .item')].findIndex((el) => el.textContent.includes('찾기...'));
+    const key = (k) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    for (let i = 0; i <= idx; i++) key('ArrowDown');
+    key('Enter');
+    return idx >= 0 && !$('.ctx') && !activePane().find.el.hidden && document.activeElement === activePane().find.input;
+  })()`);
+  await find.key('Escape');
+  R.termFind = { fxShown, findOpen, typed, stepUp, stepDown, cmdG, notCopied, clickStops, manualCopied, resumed, caseNone, caseOne, regex, regexBad, regexEmpty, saved, regexOff, closed, reopened, prefill, cleared, regexPrefill, inMenu, menuKeyFocus };
+  R.termFind = Object.entries(R.termFind).filter(([, v]) => v !== true).map(([k]) => k).join(', ') || true;
+  R.termFindSeen = findSeen;
+  await js(`activePane().term.clearSelection(); activePane().term.focus(); true`);
+
   // D4. 터미널 우클릭 메뉴: 항목마다 아이콘이 있고, 단축키가 있는 동작은 단축키를 함께 보여 준다. 버튼에도 아이콘이 붙는다
   R.contextMenu = await js(`(() => {
     activePane().termEl.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
@@ -899,6 +1056,8 @@ async function run(win) {
   findMenu('English').click();
   R.langEnglish = await until(`$('#btnNewSession').textContent === '+ Session'`, 3000)
     && await js(`$('#treeFilter').placeholder === 'Search by name or host' && $('#taskTitle').textContent.includes('Tasks') && document.documentElement.lang === 'en'`)
+    && await js(`[...S.panes.values()].every((p) => p.find.input.placeholder === 'Find in terminal' && p.find.up.title === 'Find up (Enter, Cmd+G)')`)
+    && !!findMenu('Find...')
     && !!findMenu('View') && !findMenu('보기')
     && await js(`api.store.saveSession({ user: 'u' }).then(() => false, (e) => /Enter a host/.test(e.message))`)
     && require('../src/store').getLang() === 'en';

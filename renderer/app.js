@@ -1,5 +1,5 @@
 'use strict';
-/* global api, Terminal, FitAddon, I18N */
+/* global api, Terminal, FitAddon, SearchAddon, I18N */
 const { tr } = I18N;
 
 // ---------- helpers ----------
@@ -47,6 +47,7 @@ const ICONS = {
   download: 'M8 3v8M4.5 7.5L8 11l3.5-3.5M3 13h10',
   refresh: 'M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3',
   up: 'M8 13V3M4 7l4-4 4 4',
+  down: 'M8 3v10M4 9l4 4 4-4',
   list: 'M3 4h10M3 8h10M3 12h6',
   follow: 'M8 2v3M8 11v3M2 8h3M11 8h3M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   trash: 'M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.5 8.5h6l.5-8.5',
@@ -206,7 +207,8 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault();
   e.stopPropagation();
   const { items } = openMenu;
-  const pick = (entry) => { closeMenu(); entry.it.run(); focusActive(); };
+  // keepFocus: 그 항목이 포커스를 직접 옮긴다 (찾기는 찾기 칸으로). 이때는 터미널로 되돌리지 않는다.
+  const pick = (entry) => { closeMenu(); entry.it.run(); if (!entry.it.keepFocus) focusActive(); };
   if (e.key === 'Escape') { closeMenu(); focusActive(); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     const n = items.length;
@@ -1165,6 +1167,7 @@ function createPane(sessionId) {
     menu(e, [
       cmdItem(tr`전체 선택`, 'selectAll', '⌘A', 'select'),
       cmdItem(tr`화면 지우기`, 'clear', '⌘K', 'clear'),
+      { ...cmdItem(tr`찾기...`, 'find', '⌘F', 'search'), keepFocus: true },
       '-',
       cmdItem(tr`좌우 분할`, 'splitRow', '⌘D', 'splitRow'),
       cmdItem(tr`상하 분할`, 'splitCol', '⇧⌘D', 'splitCol'),
@@ -1193,11 +1196,16 @@ function createPane(sessionId) {
     scrollback: 10000,
     macOptionIsMeta: true,
     rightClickSelectsWord: false, // 우클릭은 메뉴를 띄운다 (낱말이 선택되어 자동 복사되지 않게)
+    // 찾기에서 일치하는 곳을 모두 칠하는 기능(decoration)이 xterm 에서 아직 "제안 단계" API 라 켜 둔다.
+    allowProposedApi: true,
     theme: { background: '#1b1c1f', foreground: '#d7d9de', cursor: '#d7d9de', selectionBackground: '#3b5b96' },
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  const pane = { id, sessionId, name: s.name, el, termEl, stateEl, autoEl, term, fit, state: 'new', opened: false, cwd: '', termCwd: '', cwdTimer: 0, copyTimer: 0, log: [], tab: null, raf: 0, waiters: [] };
+  const pane = { id, sessionId, name: s.name, el, termEl, stateEl, autoEl, term, fit, search: null, find: null, state: 'new', opened: false, cwd: '', termCwd: '', cwdTimer: 0, copyTimer: 0, log: [], tab: null, raf: 0, waiters: [] };
+  pane.find = findBar(pane);
+  el.append(pane.find.el);
+  attachSearch(pane);
   term.attachCustomKeyEventHandler((e) => {
     const seq = editKey(e);
     if (!seq) return true;
@@ -1207,10 +1215,11 @@ function createPane(sessionId) {
   term.onData((d) => onInput(pane, d));
   term.onBinary((d) => onInput(pane, d, true));
   // 범위를 선택하면 바로 클립보드에 복사한다. 끌어서 고르는 동안에는 여러 번 바뀌므로 멈춘 뒤 한 번만 복사한다.
+  // 찾기가 찾은 곳을 선택해 보여 주는 것은 사용자가 고른 것이 아니므로 복사하지 않는다 (클립보드를 덮어쓰지 않게).
   term.onSelectionChange(() => {
     clearTimeout(pane.copyTimer);
     pane.copyTimer = setTimeout(() => {
-      const text = S.panes.has(id) && term.hasSelection() ? term.getSelection() : '';
+      const text = S.panes.has(id) && term.hasSelection() && !isFindSel(pane) ? term.getSelection() : '';
       if (text) api.clip.write(text);
     }, 150);
   });
@@ -1234,6 +1243,18 @@ function createPane(sessionId) {
       : tr`줄바꿈이 들어 있어, 셸 설정에 따라 붙여넣는 즉시 모든 창에서 실행될 수 있습니다.`, tr`붙여넣기`);
     if (ok && S.panes.has(pane.id)) pane.term.paste(text);
     focusActive();
+  }, true);
+  // 터미널 글자 영역을 왼쪽 버튼으로 누르면(직접 고르기 시작) 찾기가 고른 곳은 잊는다. 찾았던 바로 그 자리를 다시 골라도 평소처럼 복사되게 한다.
+  // 찾기 칸이 열려 있으면 칠하기와 다시 세기도 멈춘다. 그대로 두면 출력이 올 때마다 애드온이 직접 고른 범위를 근처의 찾은 곳으로 바꾼다.
+  // 우클릭(메뉴)과 스크롤 막대는 고르기가 아니므로 건드리지 않는다.
+  termEl.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || !e.target.closest?.('.xterm-screen')) return;
+    if (!pane.find.el.hidden && pane.find.res) {
+      stopSearch(pane);
+      pane.find.res = null;
+      renderFind(pane);
+    }
+    pane.find.sel = null;
   }, true);
   pane.ro = new ResizeObserver(() => scheduleFit(pane));
   pane.ro.observe(termEl);
@@ -1341,6 +1362,202 @@ function markActive() {
 function focusActive() {
   const p = activePane();
   if (p?.opened && !inDialog() && !promptOpen()) p.term.focus();
+}
+
+// ---------- 터미널 찾기 ----------
+// 분할 창마다 터미널 오른쪽 위에 찾기 칸을 띄운다. 화면 밖으로 스크롤된 내용(터미널이 기억하는 최근 10000줄)까지 찾는다.
+// 터미널은 최근 출력이 아래에 쌓이므로 맨 아래(최근)부터 위로 찾는다: Enter, Cmd+G 는 위로, Shift+Enter, Cmd+Shift+G 는 아래로.
+// 일치하는 곳을 모두 칠하고 몇 번째인지 보여 준다. 출력이 이어지면 잠시 뒤 다시 센다.
+// 찾은 곳은 선택해서 보여 주지만, 사용자가 고른 것이 아니므로 클립보드에 자동 복사하지 않는다 (Cmd+C 로는 복사된다).
+const FIND_LIMIT = 1000; // 칠하고 세는 최대 개수. 넘으면 개수 뒤에 + 를 붙인다.
+// 색은 #RRGGBB 로만 적는다 (xterm 이 다른 형식의 배경색을 받지 않는다).
+const FIND_DECO = {
+  matchBackground: '#4b3c12', matchBorder: '#8a6d1f', matchOverviewRuler: '#d29922',
+  activeMatchBackground: '#9a6a12', activeMatchBorder: '#ffd479', activeMatchColorOverviewRuler: '#ffd479',
+};
+// 찾기 방식(대소문자 구분, 정규식)은 모든 창이 같이 쓰고, 다음 실행 때도 유지한다.
+// 단어 단위 찾기는 두지 않는다. 검색 애드온이 한 줄에서 첫 번째로 나온 곳만 단어인지 보므로,
+// 같은 줄 앞에 단어가 아닌 곳(fx-2X)이 있으면 그 뒤의 단어(fx-2)는 세기만 하고 옮겨 갈 수 없다.
+const FIND_KEYS = ['caseSensitive', 'regex'];
+const findOpts = (() => {
+  const saved = pref('findOpts', {});
+  return Object.fromEntries(FIND_KEYS.map((k) => [k, saved?.[k] === true]));
+})();
+const samePos = (a, b) => !!a && !!b && a.start.x === b.start.x && a.start.y === b.start.y && a.end.x === b.end.x && a.end.y === b.end.y;
+// 지금 선택된 범위가 찾기가 고른 곳인지
+const isFindSel = (pane) => !!pane.find && samePos(pane.term.getSelectionPosition(), pane.find.sel);
+
+function findBar(pane) {
+  const input = h('input', { class: 'find-input', spellcheck: 'false' });
+  const count = h('span', { class: 'find-count' });
+  // 버튼을 눌러도 입력 칸의 포커스를 잃지 않게 한다 (눌러 가며 바로 이어서 칠 수 있게).
+  const keep = (e) => e.preventDefault();
+  const opt = (key, text) => h('button', { type: 'button', class: 'find-opt', onmousedown: keep, onclick: () => toggleFindOpt(key) }, text);
+  const opts = { caseSensitive: opt('caseSensitive', 'Aa'), regex: opt('regex', '.*') };
+  const up = h('button', { type: 'button', class: 'find-btn', onmousedown: keep, onclick: () => findRun(pane, 'up') }, icon('up'));
+  const down = h('button', { type: 'button', class: 'find-btn', onmousedown: keep, onclick: () => findRun(pane, 'down') }, icon('down'));
+  const close = h('button', { type: 'button', class: 'find-btn', onmousedown: keep, onclick: () => closeFind(pane) }, icon('close'));
+  const el = h('div', { class: 'find', hidden: true }, input, count, Object.values(opts), up, down, close);
+  // 글자를 칠 때마다 바로 찾는다. 한글을 조합하는 중에도 찾는다.
+  input.addEventListener('input', () => findRun(pane, 'type'));
+  input.addEventListener('keydown', (e) => {
+    // 한글 조합을 끝내는 Enter 는 찾기로 보지 않는다.
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      findRun(pane, e.shiftKey ? 'down' : 'up');
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeFind(pane);
+    }
+  });
+  // sel: 찾기가 마지막으로 선택한 범위, res: 마지막 결과 { index, count }, err: 정규식 오류 내용
+  const f = { el, input, count, opts, up, down, close, sel: null, res: null, err: '' };
+  pane.find = f;
+  labelFind(pane);
+  return f;
+}
+
+// 창마다 검색 애드온을 붙인다. 애드온은 줄 내용을 잠시(최대 15초) 기억해 두고 새 줄, 커서 이동, 크기 변경 때만 버리는데,
+// 화면 지우기(Cmd+K)는 그 어느 것도 아니어서 지운 줄을 계속 찾는다. 그래서 화면을 지우면 새 애드온으로 바꿔 단다.
+// keepSel: 찾기가 고른 곳을 계속 기억한다 (화면을 지운 경우가 아니면 그 위치가 그대로 맞다).
+function attachSearch(pane, keepSel = false) {
+  pane.search?.dispose();
+  // 지운 줄의 위치는 이제 다른 줄을 가리키므로 잊는다.
+  if (!keepSel) pane.find.sel = null;
+  const search = new SearchAddon.SearchAddon({ highlightLimit: FIND_LIMIT });
+  pane.term.loadAddon(search);
+  search.onDidChangeResults(({ resultIndex, resultCount }) => {
+    if (pane.search !== search) return;
+    pane.find.res = { index: resultIndex, count: resultCount };
+    pane.find.sel = pane.term.getSelectionPosition() || null;
+    renderFind(pane);
+  });
+  pane.search = search;
+}
+
+// 칠한 것을 지우고, 출력이 올 때 다시 세는 것도 멈춘다.
+// 애드온의 clearDecorations 는 출력 뒤 200ms 에 예약된 다시 찾기를 취소하지 않아서, 그 예약이 빈 글자로 돌며
+// 남겨 둔 선택을 지우고 결과를 0으로 바꾼다. 애드온을 새로 달면 예약까지 함께 없어진다.
+function stopSearch(pane) {
+  attachSearch(pane, true);
+}
+
+// 언어를 바꿀 때도 부른다.
+function labelFind(pane) {
+  const f = pane.find;
+  f.input.placeholder = tr`터미널에서 찾기`;
+  f.opts.caseSensitive.title = tr`대소문자 구분`;
+  f.opts.regex.title = tr`정규식`;
+  f.up.title = tr`위로 찾기 (Enter, Cmd+G)`;
+  f.down.title = tr`아래로 찾기 (Shift+Enter, Cmd+Shift+G)`;
+  f.close.title = tr`닫기 (Esc)`;
+  if (f.err) f.err = badRegex(f.input.value);
+  renderFind(pane);
+}
+
+function renderFind(pane) {
+  const f = pane.find;
+  const r = f.res;
+  const more = r && r.count >= FIND_LIMIT ? '+' : '';
+  let text = '';
+  if (f.err) text = tr`정규식 오류`;
+  else if (f.input.value && r) text = !r.count ? tr`결과 없음` : r.index >= 0 ? `${r.index + 1}/${r.count}${more}` : `${r.count}${more}`;
+  f.count.textContent = text;
+  // 오류는 내용을 툴팁으로 보여 준다. 기본 툴팁(title)이 늦게 겹쳐 뜨지 않게 앱 툴팁 자리(data-tip)에 바로 넣는다.
+  f.count.removeAttribute('title');
+  if (f.err) f.count.dataset.tip = f.err;
+  else delete f.count.dataset.tip;
+  const bad = !!f.err || (!!f.input.value && r?.count === 0);
+  f.input.classList.toggle('bad', bad);
+  f.count.classList.toggle('bad', bad);
+  for (const k of FIND_KEYS) f.opts[k].classList.toggle('on', findOpts[k]);
+}
+
+// 정규식으로 찾을 때 쓸 수 없는 식이면 그 이유를 돌려준다.
+// 빈 글자와도 맞는 식(a* 등)은 찾은 곳이 0글자가 되어 선택도, 칠하기도 할 수 없으므로 받지 않는다.
+function badRegex(text) {
+  try {
+    if (new RegExp(text, findOpts.caseSensitive ? '' : 'i').test('')) return tr`빈 글자와도 맞는 식은 쓸 수 없습니다`;
+    return '';
+  } catch (e) {
+    return e.message;
+  }
+}
+
+// dir: type(글자를 고침), up(위로), down(아래로), again(방식이 바뀌었거나 화면이 지워져 다시 셈, 다시 열었을 때)
+// 위로 찾을 때 글자가 바뀌었으면, 지금 찾은 곳이 여전히 맞으면 그 자리에 머문다.
+function findRun(pane, dir) {
+  const f = pane.find;
+  const text = f.input.value;
+  f.err = text && findOpts.regex ? badRegex(text) : '';
+  if (!text || f.err) {
+    stopSearch(pane);
+    if (!text && isFindSel(pane)) pane.term.clearSelection();
+    f.res = null;
+    renderFind(pane);
+    return;
+  }
+  // 같은 글자를 다시 찾으면 다음 곳으로 넘어가므로, 다시 셀 때는 기억해 둔 글자를 지우고 지금 자리부터 찾는다.
+  if (dir === 'again') pane.search.clearDecorations();
+  const opts = { ...findOpts, decorations: FIND_DECO };
+  if (dir === 'down') pane.search.findNext(text, opts);
+  else pane.search.findPrevious(text, opts);
+}
+
+// 찾기 칸을 연다. 이미 열려 있으면 글자를 모두 골라 바로 새로 칠 수 있게 한다.
+// 터미널에서 한 줄 이내의 글자를 골라 둔 채로 열면 그 글자로 찾는다.
+function openFind() {
+  const pane = activePane();
+  if (!pane) return toast(tr`열린 세션이 없습니다`, true);
+  const f = pane.find;
+  const opening = f.el.hidden;
+  f.el.hidden = false;
+  const picked = opening && pane.term.hasSelection() && !isFindSel(pane) ? pane.term.getSelection() : '';
+  // 정규식으로 찾는 중이면 고른 글자 그대로 찾도록 특수문자를 이스케이프해 넣는다.
+  if (picked.trim() && picked.length <= 200 && !/[\r\n]/.test(picked)) f.input.value = findOpts.regex ? picked.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : picked;
+  f.input.focus();
+  f.input.select();
+  if (opening && f.input.value) findRun(pane, 'again');
+  else renderFind(pane);
+}
+
+// Cmd+G, Cmd+Shift+G: 찾기 칸이 닫혀 있어도 마지막으로 찾던 글자로 찾는다 (포커스는 옮기지 않는다).
+function findStep(dir) {
+  const pane = activePane();
+  if (!pane) return;
+  const f = pane.find;
+  if (!f.input.value) { openFind(); return; }
+  if (f.el.hidden) {
+    // 닫을 때 지운 칠하기를 되살린다. 마지막으로 찾은 곳이 아직 선택되어 있으면 거기서 한 칸 더 간다.
+    const fromLast = isFindSel(pane);
+    f.el.hidden = false;
+    findRun(pane, 'again');
+    if (!fromLast || f.err) return;
+  }
+  findRun(pane, dir);
+}
+
+// 닫으면 칠한 것을 지운다. 찾은 곳의 선택과 찾던 글자는 남겨 둔다 (Cmd+C 로 복사, Cmd+G 로 이어 찾기).
+function closeFind(pane) {
+  const f = pane.find;
+  if (f.el.hidden) return;
+  f.el.hidden = true;
+  stopSearch(pane);
+  f.res = null;
+  f.err = '';
+  renderFind(pane);
+  if (activePane() === pane) focusActive();
+}
+
+function toggleFindOpt(key) {
+  findOpts[key] = !findOpts[key];
+  setPref('findOpts', findOpts);
+  // 열려 있는 찾기 칸은 모두 바뀐 방식으로 다시 센다.
+  for (const p of S.panes.values()) {
+    if (!p.find.el.hidden) findRun(p, 'again');
+    else renderFind(p);
+  }
 }
 
 // ---------- tabs and split layout ----------
@@ -2045,7 +2262,17 @@ const COMMANDS = {
   paneRight: () => movePane('right'),
   paneUp: () => movePane('up'),
   paneDown: () => movePane('down'),
-  clear: () => activePane()?.term.clear(),
+  // 화면을 지우면 검색 애드온을 새로 달아 지운 줄을 잊게 하고, 찾기 칸이 열려 있으면 다시 센다 (attachSearch 참고).
+  clear: () => {
+    const p = activePane();
+    if (!p) return;
+    p.term.clear();
+    attachSearch(p);
+    if (!p.find.el.hidden) findRun(p, 'again');
+  },
+  find: openFind,
+  findUp: () => findStep('up'),
+  findDown: () => findStep('down'),
   broadcast: toggleBroadcast,
   sftp: toggleSftp,
   sidebar: toggleSidebar,
@@ -2093,6 +2320,8 @@ function shortcutOf(e) {
     case 'KeyN': return plain('newSession');
     case 'KeyP': return plain('findSession');
     case 'KeyK': return plain('clear');
+    case 'KeyF': return plain('find');
+    case 'KeyG': return shift ? 'findDown' : 'findUp';
     case 'KeyA': return plain('selectAll');
     case 'Equal': return 'fontUp';
     case 'Minus': return plain('fontDown');
@@ -2156,6 +2385,7 @@ function setLang(lang) {
   for (const p of S.panes.values()) {
     p.stateEl.textContent = stateText(p.state);
     p.el.querySelector('.pane-cmd .lbl').textContent = tr`명령`;
+    labelFind(p);
   }
   if (S.sftpOpen) { if (F.paneId) renderFiles(); else sftpSync(); }
 }
