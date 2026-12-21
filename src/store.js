@@ -218,6 +218,7 @@ function saveSession(input) {
     legacy: !!input.legacy,
     // 환경(개발, QA, 운영): 화면에 색으로 표시하고, 운영이면 위험한 동작 전에 한 번 더 확인받는다.
     env: ['dev', 'qa', 'prod'].includes(input.env) ? input.env : '',
+    archived: !!prev?.archived,
     secret: { ...(prev?.secret || {}) },
     steps: normSteps(input.steps, prev),
   };
@@ -251,7 +252,22 @@ function duplicateSession(id) {
   const d = load();
   const src = getSession(id);
   if (!src) throw new Error(tr`세션을 찾을 수 없습니다`);
-  d.sessions.splice(d.sessions.indexOf(src) + 1, 0, { ...src, secret: { ...src.secret }, steps: (src.steps || []).map((st) => ({ ...st })), id: crypto.randomUUID(), name: tr`${src.name} (복사)` });
+  d.sessions.splice(d.sessions.indexOf(src) + 1, 0, { ...src, secret: { ...src.secret }, steps: (src.steps || []).map((st) => ({ ...st })), archived: false, id: crypto.randomUUID(), name: tr`${src.name} (복사)` });
+  save();
+}
+
+// 보관: 지우지 않고 목록에서만 치운다. 폴더와 순서는 그대로 두므로 꺼내면 있던 자리로 돌아온다.
+// 보관한 세션도 점프 호스트나 작업의 실행할 세션으로는 계속 쓰인다.
+function archiveSession(id, on) {
+  const s = getSession(id);
+  if (!s) throw new Error(tr`세션을 찾을 수 없습니다`);
+  s.archived = !!on;
+  save();
+}
+function archiveDeploy(id, on) {
+  const dp = getDeploy(id);
+  if (!dp) throw new Error(tr`작업을 찾을 수 없습니다`);
+  dp.archived = !!on;
   save();
 }
 
@@ -420,7 +436,7 @@ function saveDeploy(input) {
   const session = input?.sessionId ? getSession(input.sessionId) : null;
   if (input?.sessionId && !session) throw new Error(tr`작업에 지정한 세션을 찾을 수 없습니다`);
   if (session?.steps?.length) throw new Error(tr`"접속 후 자동 입력"이 있는 세션은 작업에 지정할 수 없습니다. 터미널이 다른 서버로 넘어가면 파일과 명령이 어긋납니다`);
-  const dp = { id: prev ? prev.id : crypto.randomUUID(), name: str(input?.name, 60) || tr`작업`, sessionId: session ? session.id : null, upload, remoteDir, hosts, steps, lastFile: prev?.lastFile || '',
+  const dp = { id: prev ? prev.id : crypto.randomUUID(), name: str(input?.name, 60) || tr`작업`, sessionId: session ? session.id : null, upload, remoteDir, hosts, steps, lastFile: prev?.lastFile || '', archived: !!prev?.archived,
     // 폴더는 끌어서 옮긴다. 고칠 때는 있던 자리를 지키고, 새로 만들 때만 받은 폴더(폴더 메뉴의 "여기에 새 작업")에 둔다.
     folder: prev ? prev.folder || '' : d.taskFolders.includes(input?.folder) ? input.folder : '' };
   if (prev) d.deploys[d.deploys.indexOf(prev)] = dp;
@@ -502,7 +518,7 @@ function duplicateDeploy(id) {
   const src = getDeploy(id);
   if (!src) throw new Error(tr`작업을 찾을 수 없습니다`);
   if (d.deploys.length >= MAX_DEPLOYS) throw new Error(tr`작업은 ${MAX_DEPLOYS}개까지 저장할 수 있습니다`);
-  const copy = { ...src, hosts: [...src.hosts], steps: src.steps.map((st) => ({ ...st, id: crypto.randomUUID() })), id: crypto.randomUUID(), name: str(tr`${src.name} (복사)`, 60), lastFile: '' };
+  const copy = { ...src, hosts: [...src.hosts], steps: src.steps.map((st) => ({ ...st, id: crypto.randomUUID() })), archived: false, id: crypto.randomUUID(), name: str(tr`${src.name} (복사)`, 60), lastFile: '' };
   d.deploys.splice(d.deploys.indexOf(src) + 1, 0, copy);
   // 맨 위 단계의 작업이면 순서 목록에서도 원본 바로 아래에 둔다 (폴더 안은 배열 순서가 곧 순서다).
   if (!d.taskFolders.includes(src.folder)) {
@@ -680,7 +696,7 @@ function setKnownHost(id, fp) {
 }
 
 module.exports = {
-  load, resetWithBackup, publicState, getSession, getSecret, getLoginSteps, saveSession, duplicateSession, moveItem, deleteSession,
+  load, resetWithBackup, publicState, getSession, getSecret, getLoginSteps, saveSession, duplicateSession, moveItem, archiveSession, deleteSession,
   addFolder, renameFolder, deleteFolder, saveSnippet, deleteSnippet, getSnippet, getKnownHost, setKnownHost,
-  saveDeploy, duplicateDeploy, moveTask, addTaskFolder, renameTaskFolder, deleteTaskFolder, exportDeploys, deleteDeploy, getDeploy, getDeploySteps, setDeployFile, getLang, setLang, getUpdateInfo, setAutoUpdate, setUpdateSeen, addDeployRun, getDeployRuns, clearDeployRuns, saveRunOutput, getRunOutput,
+  saveDeploy, duplicateDeploy, archiveDeploy, moveTask, addTaskFolder, renameTaskFolder, deleteTaskFolder, exportDeploys, deleteDeploy, getDeploy, getDeploySteps, setDeployFile, getLang, setLang, getUpdateInfo, setAutoUpdate, setUpdateSeen, addDeployRun, getDeployRuns, clearDeployRuns, saveRunOutput, getRunOutput,
 };

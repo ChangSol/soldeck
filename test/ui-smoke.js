@@ -69,7 +69,7 @@ const EXPECT = {
   hostKeyChangedBlocked: true, clearPassword: true, stepSecretHidden: true, stepRejected: true, stepDialog: true, autoSteps: true, closePane: true, closeConfirm: true,
   foldSidebar: true, snippetManage: true, paneMenu: true, contextMenu: true, sidebarToggle: true, tooltip: true, menuHotKey: true, langEnglish: true, langBack: true, updateCheck: true, updateNow: true, updateLatest: true,
   deployHostRejected: true, deployWaitRequired: true, deployAskNotStored: true, deploySecretHidden: true, deployDialog: true, deployRun: true, deployHold: true, deployDone: true, runHistory: true, deploySessionRejected: true, deploySession: true, deployNoFileRejected: true, deployNoFile: true, taskRow: true, taskReorder: true, taskResize: true, sessionDrag: true, folderRename: true, folderDrag: true, stepCopyDrag: true, taskDuplicate: true, dialogFloat: true, deployExpect: true, deployExpectRun: true, runOutput: true, taskTransfer: true, about: true, updateNotice: true, envGuard: true, autoProgress: true, autoStop: true,
-  autoCopy: true, paneMove: true, fontSize: true, clearKey: true, tabCycle: true, findSession: true,
+  autoCopy: true, copyNotice: true, archive: true, taskFolderButton: true, foldAll: true, paneMove: true, fontSize: true, clearKey: true, tabCycle: true, findSession: true,
 };
 
 pwServer.listen(PW_PORT, '127.0.0.1', () => {

@@ -161,6 +161,11 @@ async function run(win) {
   await wait(500);
   const selected = await js(`activePane().term.getSelection()`);
   R.autoCopy = selected.includes('k-23') && clips.length === 1 && clips[0] === selected;
+  // 복사하면 아래쪽에 글자 수(줄바꿈 제외)를 잠깐 보여 준다
+  fs.writeFileSync(path.join(T.tmp, 'smoke-copied.png'), (await win.webContents.capturePage()).toPNG());
+  const copiedCount = [...selected.replace(/[\r\n]/g, '')].length.toLocaleString();
+  R.copyNotice = await js(`!$('#copied').hidden && $('#copied').textContent === ${JSON.stringify(`${copiedCount}자를 복사했습니다`)}`)
+    && await until(`$('#copied').hidden`, 3000);
   await js(`activePane().term.clearSelection(); true`);
   await js(`globalThis.__dev = tabPanes(curTab()).map((p) => p.id); setActivePane(__dev[0]); activePane().term.focus(); true`);
   await cmdKey('ArrowDown', 'ArrowDown', { altKey: true });
@@ -190,7 +195,7 @@ async function run(win) {
     node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 300 }));
     const keys = [...$$('.ctx .mk')].map((k) => k.textContent).join(' ');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㄷ', code: 'KeyE', bubbles: true, cancelable: true }));
-    const ok = keys === '↵ R B E C ⌫' && !$('.ctx') && $('#sessionDlg').open && $('#sessionForm').elements.name.value === 'bastion';
+    const ok = keys === '↵ R B E C A ⌫' && !$('.ctx') && $('#sessionDlg').open && $('#sessionForm').elements.name.value === 'bastion';
     $('#sessionDlg').close();
     return ok;
   })()`);
@@ -332,6 +337,8 @@ async function run(win) {
   const tabsBefore = await js(`S.tabs.length`);
   await js(`[...$$('#deploys .task')].find((n) => n.textContent.includes('sess-test')).querySelector('.task-run').click(); true`);
   R.deploySession = await until(`S.tabs.length === ${tabsBefore + 1} && activePane().name === 'dev-2' && ${flat}.includes('auto-conn-9 drop.txt')`, 15000);
+  // 작업이 연 탭의 제목은 작업 이름이고, 터미널 창 머리줄에는 세션 이름이 나온다
+  R.deploySession = R.deploySession && await js(`$('#tabs .tab.active .t').textContent === 'sess-test' && $('.pane-title', activePane().el).textContent.startsWith('dev-2')`);
   // 그 세션의 터미널이 이미 열려 선택돼 있어도, 다시 실행하면 또 새 탭으로 연다
   await settle();
   const firstPane = await js(`activePane().id`);
@@ -412,6 +419,103 @@ async function run(win) {
     return ok || JSON.stringify({ before, now: rootNames(), m1, reordered, made, m2, inFolder, m3, folderMoved, collapsed, renamed, dup, nested, noNest, kept, restored });
   })()`);
   if (R.taskReorder !== true) { console.log('    taskReorder', R.taskReorder); R.taskReorder = false; }
+
+  // 보관: 목록에서 사라져 보관함에 모이고, 고쳐도 보관된 채로 남으며, 꺼내면 있던 자리로 돌아온다
+  R.archive = await js(`(async () => {
+    const ids = (box, cls) => [...$$(box + ' .node.' + cls + ':not(.archived)')].map((n) => n.dataset.id);
+    const kept = (box) => [...$$(box + ' .node.archived')].map((n) => n.dataset.id);
+    const seen = {};
+    const s = S.sessions.find((x) => x.name === 'dev-2');
+    const s0 = ids('#tree', 'session');
+    applyState(await api.store.archiveSession(s.id, true));
+    seen.sHidden = !ids('#tree', 'session').includes(s.id) && !kept('#tree').length && !!$('#tree .archive-head') && !sessionsIn('회사/dev').some((x) => x.id === s.id);
+    $('#tree .archive-head').click();
+    seen.sKept = kept('#tree').join() === s.id;
+    applyState(await api.store.saveSession({ ...S.sessions.find((x) => x.id === s.id) }));
+    seen.sEdit = kept('#tree').join() === s.id;
+    $('#tree .archive-head').click();
+    S.filter = 'dev-2';
+    renderTree();
+    seen.sSearch = kept('#tree').join() === s.id && !$('#tree .tree-empty');
+    S.filter = '';
+    S.archiveOpen = true;
+    renderTree();
+    $('#tree .archived .restore').click();
+    for (let i = 0; i < 30 && S.sessions.find((x) => x.id === s.id).archived; i++) await new Promise((r) => setTimeout(r, 50));
+    seen.sBack = ids('#tree', 'session').join() === s0.join() && !$('#tree .archive-head');
+    S.archiveOpen = false;
+    const dp = S.deploys.find((x) => x.name === 'sess-test');
+    const d0 = ids('#deploys', 'task');
+    applyState(await api.store.archiveDeploy(dp.id, true));
+    seen.dHidden = !ids('#deploys', 'task').includes(dp.id) && !kept('#deploys').length;
+    $('#deploys .archive-head').click();
+    seen.dKept = kept('#deploys').join() === dp.id && !$('#deploys .archived .task-run');
+    applyState(await api.store.saveDeploy({ ...S.deploys.find((x) => x.id === dp.id), hosts: '' }));
+    seen.dEdit = kept('#deploys').join() === dp.id;
+    applyState(await api.store.duplicateDeploy(dp.id));
+    const copy = S.deploys[S.deploys.findIndex((x) => x.id === dp.id) + 1];
+    seen.dCopy = !copy.archived;
+    await api.store.deleteDeploy(copy.id);
+    applyState(await api.store.archiveDeploy(dp.id, false));
+    seen.dBack = ids('#deploys', 'task').join() === d0.join() && !$('#deploys .archive-head');
+    S.taskArchiveOpen = false;
+    return Object.values(seen).every(Boolean) || JSON.stringify(seen);
+  })()`);
+  if (R.archive !== true) { console.log('    archive', R.archive); R.archive = false; }
+
+  await js(`(async () => {
+    await api.store.archiveSession(__sid('dev-3'), true);
+    S.archiveOpen = S.taskArchiveOpen = true;
+    applyState(await api.store.archiveDeploy(S.deploys.find((d) => d.name === 'ask-test').id, true));
+  })()`);
+  await wait(200);
+  fs.writeFileSync(path.join(T.tmp, 'smoke-archive.png'), (await win.webContents.capturePage()).toPNG());
+  await js(`(async () => {
+    await api.store.archiveSession(__sid('dev-3'), false);
+    S.archiveOpen = S.taskArchiveOpen = false;
+    applyState(await api.store.archiveDeploy(S.deploys.find((d) => d.name === 'ask-test').id, false));
+  })()`);
+
+  // 작업 제목 줄의 "+ 폴더"로 폴더를 만든다
+  await js(`$('#btnNewTaskFolder').click(); true`);
+  await answerPrompt('btn-grp');
+  R.taskFolderButton = await until(`!!$('#deploys .task-folder[data-folder="btn-grp"]') && !$('#deploys').hidden`, 3000);
+  // 폴더 모두 접기, 모두 펴기: 버튼 하나로 오가고, 하나라도 펴져 있으면 접는다. 폴더가 없으면 버튼이 없다
+  R.foldAll = await js(`(async () => {
+    const n = () => $$('#tree .node.session').length;
+    const f = () => $$('#tree .node.folder').length;
+    const seen = {};
+    const [n0, f0] = [n(), f()];
+    const b = $('#btnFoldTree');
+    b.click();
+    seen.folded = n() < n0 && f() < f0 && S.folders.every((x) => S.collapsed.has(x)) && b.dataset.tip === '폴더 모두 펴기';
+    b.click();
+    seen.opened = n() === n0 && f() === f0 && b.dataset.tip === '폴더 모두 접기';
+    S.collapsed.add(S.folders[0]);
+    renderTree();
+    b.click();
+    seen.partial = S.folders.every((x) => S.collapsed.has(x));
+    b.click();
+    S.filter = 'dev';
+    renderTree();
+    seen.search = b.hidden;
+    S.filter = '';
+    renderTree();
+    const t = $('#btnFoldTasks');
+    applyState(await api.store.moveTask('t:' + S.deploys.find((d) => d.name === 'ask-test').id, 'btn-grp', null));
+    const inside = () => !!$('#deploys .task.in-folder');
+    const before = inside() && !t.hidden;
+    t.click();
+    seen.taskFolded = before && !inside();
+    t.click();
+    seen.taskOpened = inside();
+    return Object.values(seen).every(Boolean) || JSON.stringify(seen);
+  })()`);
+  if (R.foldAll !== true) { console.log('    foldAll', R.foldAll); R.foldAll = false; }
+  await wait(200);
+  fs.writeFileSync(path.join(T.tmp, 'smoke-fold.png'), (await win.webContents.capturePage()).toPNG());
+  await js(`api.store.deleteTaskFolder('btn-grp').then(applyState)`);
+  R.foldAll = R.foldAll && await js(`$('#btnFoldTasks').hidden`);
 
   // 작업 구역의 높이: 구역 위의 띠를 끌어 바꾸고, 다음에도 그 높이로 뜬다. 두 번 누르면 내용에 맞춘다
   R.taskResize = await js(`(async () => {

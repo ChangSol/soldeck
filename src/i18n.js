@@ -358,6 +358,20 @@
     "No connected terminal. Open the session of the server to upload to (the bastion) first",
   "작업 편집: {0}":
     "Edit Task: {0}",
+  "폴더 모두 접기":
+    "Collapse All Folders",
+  "폴더 모두 펴기":
+    "Expand All Folders",
+  "보관함":
+    "Archive",
+  "보관":
+    "Archive",
+  "보관함에서 꺼내기":
+    "Restore from Archive",
+  "새 작업 폴더":
+    "New task folder",
+  "{0}자를 복사했습니다":
+    "Copied {0} characters",
   "새 작업":
     "New Task",
   "새 명령...":
