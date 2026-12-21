@@ -132,6 +132,7 @@ function registerIpc() {
   handle('store:get', () => store.publicState());
   handle('store:saveSession', (input) => { store.saveSession(input); return store.publicState(); });
   handle('store:duplicateSession', (id) => { store.duplicateSession(id); return store.publicState(); });
+  handle('store:archiveSession', (id, on) => { store.archiveSession(id, on); return store.publicState(); });
   handle('store:deleteSession', async (id) => {
     const s = store.getSession(id);
     if (s && await confirm(tr`세션 "${s.name}"을(를) 삭제할까요?`, tr`저장된 비밀번호도 함께 지워집니다.`, tr`삭제`, 'warning')) store.deleteSession(id);
@@ -159,6 +160,7 @@ function registerIpc() {
     return store.publicState();
   });
   handle('store:duplicateDeploy', (id) => { store.duplicateDeploy(id); return store.publicState(); });
+  handle('store:archiveDeploy', (id, on) => { store.archiveDeploy(id, on); return store.publicState(); });
   handle('store:deleteDeploy', async (id) => {
     const dp = store.getDeploy(id);
     if (dp && await confirm(tr`작업 "${dp.name}"을(를) 삭제할까요?`, tr`저장된 비밀값도 함께 지워집니다.`, tr`삭제`, 'warning')) store.deleteDeploy(id);
@@ -400,8 +402,11 @@ function registerIpc() {
   });
 
   // 터미널에서 범위를 고르면 화면 쪽이 그 글자를 보내 온다. 화면 쪽은 클립보드에 쓰기만 하고 읽지 않는다.
-  on('clip:write', (text) => {
-    if (typeof text === 'string' && text.length > 0 && text.length <= CLIP_MAX) clipboard.writeText(text);
+  // 실제로 복사했는지 돌려준다 (너무 길면 복사하지 않는다).
+  handle('clip:write', (text) => {
+    if (typeof text !== 'string' || !text.length || text.length > CLIP_MAX) return false;
+    clipboard.writeText(text);
+    return true;
   });
 
   handle('ui:confirm', (message, detail, okLabel) => confirm(String(message), String(detail || ''), String(okLabel || tr`확인`), 'warning'));
